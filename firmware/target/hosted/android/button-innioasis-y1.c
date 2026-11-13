@@ -30,6 +30,11 @@
 #include "system.h"
 #include "touchscreen.h"
 #include "powermgmt.h"
+
+#ifdef INNIOASIS_Y2
+/* button.c's REPEAT_START: a Previous/Next held this long is a seek */
+#define Y2_SKIP_HOLD (30*HZ/100)
+#endif
 #include "android_keyevents.h"
 #include "settings.h"
 #include "action.h"
@@ -130,6 +135,63 @@ Java_org_rockbox_RockboxFramebuffer_buttonHandler(JNIEnv*env, jclass class,
     (void)class;
 
     unsigned button = 0;
+
+#ifdef INNIOASIS_Y2
+    /* Y2: Play/Pause pauses or resumes on every screen, instead of opening
+     * Now Playing from lists. One event per press; misc.c's default event
+     * handler acts on it. */
+    if (keycode == KEYCODE_MEDIA_PLAY_PAUSE)
+    {
+        if (state)
+        {
+            wait_rockbox_ready();
+            reset_poweroff_timer();
+            button_queue_post(BUTTON_MULTIMEDIA_PLAYPAUSE, 0);
+        }
+        return true;
+    }
+    /* Y2: disk mode (Y2DiskMode.java) has Rockbox exit before the storage
+     * is shared over USB, as Rockbox can't run without its files. SYS_REBOOT
+     * is a clean exit on Android: settings and resume point are saved,
+     * playback stops, and main() returns (shutdown_hw, power_off), without
+     * powering off the device. There is no Stop key on the Y2; only Java
+     * sends this. */
+    if (keycode == KEYCODE_MEDIA_STOP)
+    {
+        if (state)
+        {
+            wait_rockbox_ready();
+            button_queue_post(SYS_REBOOT, 0);
+        }
+        return true;
+    }
+    /* Y2: Previous/Next always change track, like an iPod; they never
+     * navigate. A short press posts one skip event (misc.c's default event
+     * handler acts on it on every screen). Held, they stay pressed buttons,
+     * so Now Playing seeks with the repeats as before. */
+    if (keycode == KEYCODE_MEDIA_NEXT || keycode == KEYCODE_MEDIA_PREVIOUS)
+    {
+        static long skip_down_tick;
+        bool next = keycode == KEYCODE_MEDIA_NEXT;
+        unsigned held = next ? BUTTON_RIGHT : BUTTON_LEFT;
+        wait_rockbox_ready();
+        reset_poweroff_timer();
+        if (state)
+        {
+            skip_down_tick = current_tick;
+            last_btns |= held;
+        }
+        else
+        {
+            last_btns &= ~held;
+            /* released before button.c's first repeat: a press, not a seek */
+            if (TIME_BEFORE(current_tick, skip_down_tick + Y2_SKIP_HOLD))
+                button_queue_post(next ? BUTTON_MULTIMEDIA_NEXT
+                                       : BUTTON_MULTIMEDIA_PREV, 0);
+        }
+        return true;
+    }
+#endif
 
     /* Trigger vibration for wheel scroll buttons with adaptive intensity */
     // KEYCODE_MEDIA_PLAY/KEYCODE_MEDIA_PAUSE are workarounds to enable buttons when screen is off
@@ -257,6 +319,14 @@ Java_org_rockbox_RockboxFramebuffer_buttonHandlerRepeat(JNIEnv*env, jclass class
     (void)class;
 
     unsigned button = 0;
+
+#ifdef INNIOASIS_Y2
+    /* see buttonHandler: these post their own events, and button.c makes
+     * the repeats of a held Previous/Next */
+    if (keycode == KEYCODE_MEDIA_PLAY_PAUSE || keycode == KEYCODE_MEDIA_NEXT
+        || keycode == KEYCODE_MEDIA_PREVIOUS)
+        return true;
+#endif
 
     /* Trigger vibration for wheel scroll buttons with adaptive intensity */
     // KEYCODE_MEDIA_PLAY/KEYCODE_MEDIA_PAUSE are workarounds to enable buttons when screen is off

@@ -26,6 +26,7 @@ import java.nio.ByteBuffer;
 import org.rockbox.RockboxService;
 import org.rockbox.Helper.Connectivity;
 import android.content.Context;
+import android.media.AudioManager;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Rect;
@@ -218,13 +219,29 @@ public class RockboxFramebuffer extends SurfaceView
     public boolean onKeyDown(int rawKeyCode, KeyEvent event) {
         final int keyCode = translateKey(rawKeyCode);
         long currentTime = System.currentTimeMillis();
+
+        /* Y2: change the music volume without Android's volume pop-up; the
+         * theme's volume bar shows it (Rockbox follows the change through
+         * VOLUME_CHANGED_ACTION, see RockboxPCM). Held, it keeps stepping. */
+        if (IS_Y2 && (keyCode == KeyEvent.KEYCODE_VOLUME_UP
+                      || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            AudioManager am = (AudioManager)
+                    getContext().getSystemService(Context.AUDIO_SERVICE);
+            am.adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                    keyCode == KeyEvent.KEYCODE_VOLUME_UP
+                        ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER,
+                    0 /* no FLAG_SHOW_UI */);
+            return true;
+        }
         
         if (keyCode == CENTER_KEYCODE) {
             if (event.getRepeatCount() == 0) {
                 centerPressStartTime = event.getEventTime();
                 centerIsHeld = false;
                 centerSleepTriggered = false;
-                longPressHandler.postDelayed(centerShutdownRunnable, SHUTDOWN_THRESHOLD_MS);
+                /* Y2: Centre never shuts down; the Power button does */
+                if (!IS_Y2)
+                    longPressHandler.postDelayed(centerShutdownRunnable, SHUTDOWN_THRESHOLD_MS);
                 return buttonHandler(keyCode, true);  
             } else {
                 centerIsHeld = true;
@@ -274,6 +291,9 @@ public class RockboxFramebuffer extends SurfaceView
 
     public boolean onKeyUp(int rawKeyCode, KeyEvent event) {
         final int keyCode = translateKey(rawKeyCode);
+        if (IS_Y2 && (keyCode == KeyEvent.KEYCODE_VOLUME_UP
+                      || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN))
+            return true; /* handled on key down */
         long currentTime = System.currentTimeMillis();
         if (keyCode == CENTER_KEYCODE) {
 
@@ -343,7 +363,26 @@ public class RockboxFramebuffer extends SurfaceView
     public native static boolean buttonHandlerRepeat(int keycode);
     public native static void triggerVibrationNative(int baseDuration, int boostDuration);
 
-    public native void surfaceCreated(SurfaceHolder holder);
+    private native void nativeSurfaceCreated(SurfaceHolder holder);
+
+    /* The native side waits, on this main thread, until Rockbox's core is
+     * running. Rockbox's start can be postponed until its storage is
+     * mounted, which a broadcast on this same thread reports (the Y2's USB
+     * disk mode, RockboxService.startService), so blocking here would
+     * deadlock. Until the core runs, try again shortly instead. */
+    public void surfaceCreated(final SurfaceHolder holder)
+    {
+        if (RockboxService.nativeRunning) {
+            nativeSurfaceCreated(holder);
+            return;
+        }
+        postDelayed(new Runnable() {
+            public void run() {
+                if (holder.getSurface() != null && holder.getSurface().isValid())
+                    surfaceCreated(holder);
+            }
+        }, 200);
+    }
     
     /* Add native method to force a full redraw from native code */
     public native void forceFullRedraw();

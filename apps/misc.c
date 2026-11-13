@@ -370,7 +370,13 @@ static bool clean_shutdown(enum shutdown_type sd_type,
     status_save(true);
 
 #if CONFIG_CHARGING && !defined(HAVE_POWEROFF_WHILE_CHARGING)
+#ifdef INNIOASIS_Y2
+    /* Y2: a reboot only ends the Rockbox app (power_off() returns from
+     * main()); USB disk mode asks for one while plugged in, i.e. charging */
+    if(!charger_inserted() || sd_type == SHUTDOWN_REBOOT)
+#else
     if(!charger_inserted())
+#endif
 #endif
     {
         bool batt_safe = battery_level_safe();
@@ -780,6 +786,10 @@ long default_event_handler_ex(long event, void (*callback)(void *), void *parame
                     setvol();
                     firstvolume = false;
                 }
+#ifdef INNIOASIS_Y2
+                else /* the volume keys: skins show the change (%mv) */
+                    global_status.last_volume_change = current_tick;
+#endif
             }
             return 0;
         }
@@ -809,6 +819,20 @@ long default_event_handler_ex(long event, void (*callback)(void *), void *parame
             audio_next();
             return event;
         case BUTTON_MULTIMEDIA_PREV:
+#ifdef INNIOASIS_Y2
+        {
+            /* like an iPod: a few seconds into a track, Previous restarts
+             * it (Now Playing's own rule, see prev_track() in wps.c) */
+            struct mp3entry *id3 = audio_current_track();
+            if ((audio_status() & AUDIO_STATUS_PLAY) && id3
+                && id3->elapsed >= DEFAULT_SKIP_THRESH)
+            {
+                audio_pre_ff_rewind();
+                audio_ff_rewind(0);
+                return event;
+            }
+        }
+#endif
             audio_prev();
             return event;
         case BUTTON_MULTIMEDIA_STOP:
