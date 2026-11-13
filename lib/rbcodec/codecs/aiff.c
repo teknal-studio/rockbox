@@ -27,6 +27,9 @@ CODEC_HEADER
 #define FOURCC(c1, c2, c3, c4) \
 ((((uint32_t)c1)<<24)|(((uint32_t)c2)<<16)|(((uint32_t)c3)<<8)|((uint32_t)c4))
 
+/* Core Audio writes a 4 KiB FLLR chunk before SSND */
+#define AIFF_HEADER_MAX 8192
+
 /* This codec supports the following AIFC compressionType formats */
 enum {
     AIFC_FORMAT_PCM          = FOURCC('N', 'O', 'N', 'E'), /* AIFC PCM Format (big endian) */
@@ -83,6 +86,7 @@ enum codec_status codec_run(void)
     int bufcount;
     int endofstream;
     unsigned char *buf;
+    unsigned char *header;
     uint8_t *aifbuf;
     uint32_t offset2snd = 0;
     off_t firstblockposn;     /* position of the first block in file */
@@ -101,9 +105,10 @@ enum codec_status codec_run(void)
     param = ci->id3->elapsed;
     bytesdone = ci->id3->offset;
 
-    /* assume the AIFF header is less than 1024 bytes */
+    /* assume the AIFF header is less than AIFF_HEADER_MAX bytes */
     ci->seek_buffer(0);
-    buf = ci->request_buffer(&n, 1024);
+    buf = ci->request_buffer(&n, AIFF_HEADER_MAX);
+    header = buf;
     if (n < 54) {
         return CODEC_ERROR;
     }
@@ -210,7 +215,7 @@ enum codec_status codec_run(void)
 
         buf += size;
         if (n < size) {
-            DEBUGF("CODEC_ERROR: AIFF header size > 1024\n");
+            DEBUGF("CODEC_ERROR: AIFF header size > %d\n", AIFF_HEADER_MAX);
             return CODEC_ERROR;
         }
         n -= size;
@@ -270,7 +275,7 @@ enum codec_status codec_run(void)
         return CODEC_ERROR;
     }
 
-    firstblockposn = 1024 - n;
+    firstblockposn = buf - header;
     ci->advance_buffer(firstblockposn);
 
     /* make sure we're at the correct offset */

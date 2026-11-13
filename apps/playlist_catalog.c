@@ -159,6 +159,33 @@ void catalog_get_directory(char* dirbuf, size_t dirbuf_sz)
     }
 }
 
+/* Where the catalog browser opens: the most recent playlist's path relative
+ * to the catalog dir root ("Folder/List.m3u8"), or "" if it isn't in there.
+ * With top_only, just its first part, so the browser opens at the top level
+ * with the folder that holds it selected. */
+static void catalog_reopen_path(char *buf, size_t bufsz, const char *root,
+                                bool top_only)
+{
+    const char *p = most_recent_playlist;
+    size_t len = strlen(root);
+
+    buf[0] = '\0';
+    while (len > 0 && root[len - 1] == PATH_SEPCH)
+        len--;
+    if (len == 0 || strncmp(p, root, len) || p[len] != PATH_SEPCH)
+        return;
+    p += len;
+    while (*p == PATH_SEPCH)
+        p++;
+    strmemccpy(buf, p, bufsz);
+    if (top_only)
+    {
+        char *sep = strchr(buf, PATH_SEPCH);
+        if (sep)
+            *sep = '\0';
+    }
+}
+
 /* Display all playlists in catalog.  Selected "playlist" is returned.
  * If status is CATBROWSE_CATVIEW then we're not adding anything into playlist */
 static int display_playlists(char* playlist, enum catbrowse_status_flags status)
@@ -168,6 +195,9 @@ static int display_playlists(char* playlist, enum catbrowse_status_flags status)
     int result = -1;
     char selected_playlist[MAX_PATH];
     selected_playlist[0] = '\0';
+    char reopen_at[MAX_PATH];
+    /* coming back from a playlist: reopen its folder, not the top level */
+    bool back_to_folder = false;
 
     browser_status |= status;
     bool view = (status == CATBROWSE_CATVIEW);
@@ -178,7 +208,7 @@ static int display_playlists(char* playlist, enum catbrowse_status_flags status)
         .title = str(LANG_PLAYLISTS),
         .icon = Icon_Playlist,
         .root = selected_playlist,
-        .selected = &most_recent_playlist[playlist_dir_length + 1],
+        .selected = reopen_at,
         .buf = selected_playlist,
         .bufsize = sizeof(selected_playlist),
     };
@@ -186,6 +216,8 @@ static int display_playlists(char* playlist, enum catbrowse_status_flags status)
 restart:
     /* set / restore the root directory for the browser */
     catalog_get_directory(selected_playlist, sizeof(selected_playlist));
+    catalog_reopen_path(reopen_at, sizeof(reopen_at), selected_playlist,
+                        !back_to_folder);
     browse.flags &= ~BROWSE_SELECTED;
 
     if (view && reopen_last_playlist)
@@ -200,6 +232,7 @@ restart:
             case PLAYLIST_VIEWER_CANCEL:
             {
                 reopen_last_playlist = false;
+                back_to_folder = true;
                 goto restart;
             }
             case PLAYLIST_VIEWER_USB:
@@ -219,6 +252,7 @@ restart:
 
     if (browse.flags & BROWSE_SELECTED) /* User picked a playlist */
     {
+        back_to_folder = true;
         if (strcmp(most_recent_playlist, selected_playlist)) /* isn't most recent one */
         {
             path_append(most_recent_playlist, selected_playlist,

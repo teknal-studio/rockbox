@@ -371,6 +371,7 @@ int ft_load(struct tree_context* c, const char* tempdir)
 #define CHK_FT(show,attr) (*c->dirfilter == (show) && file_attr != (attr))
         /* filter out non-visible files */
         if ((!(dir_attr) && (CHK_FT(SHOW_PLAYLIST, FILE_ATTR_M3U) ||
+            CHK_FT(SHOW_M3U, FILE_ATTR_M3U) ||
             (CHK_FT(SHOW_MUSIC, FILE_ATTR_AUDIO) && file_attr != FILE_ATTR_M3U) ||
             (*c->dirfilter == SHOW_SUPPORTED && !filetype_supported(dptr->attr)))) ||
             CHK_FT(SHOW_WPS,  FILE_ATTR_WPS)  ||
@@ -393,7 +394,6 @@ int ft_load(struct tree_context* c, const char* tempdir)
             CHK_FT(SHOW_RFMS, FILE_ATTR_RFMS) ||
 #endif
 #endif
-            CHK_FT(SHOW_M3U, FILE_ATTR_M3U) ||
             CHK_FT(SHOW_CFG, FILE_ATTR_CFG) ||
             CHK_FT(SHOW_LNG, FILE_ATTR_LNG) ||
             CHK_FT(SHOW_MOD, FILE_ATTR_MOD) ||
@@ -429,7 +429,8 @@ int ft_load(struct tree_context* c, const char* tempdir)
     closedir(dir);
 
     /* allow directories to be sorted into file list */
-    cmp_data.sort_dir = (*c->dirfilter == SHOW_PLUGINS) ? SORT_AS_FILE : c->sort_dir;
+    cmp_data.sort_dir = (*c->dirfilter == SHOW_PLUGINS || *c->dirfilter == SHOW_M3U) ?
+                        SORT_AS_FILE : c->sort_dir;
 
     /* playlist catalog uses sorting independent from file browser */
     cmp_data.sort_file = (*c->dirfilter == SHOW_M3U) ?
