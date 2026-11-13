@@ -26,6 +26,14 @@
 			</intent-filter>
 		</activity>		
 
+		<!-- Y2: shown while the storage is shared over USB (Y2DiskMode) -->
+		<activity android:name=".Y2DiskModeActivity"
+			android:launchMode="singleTask"
+			android:taskAffinity=""
+			android:excludeFromRecents="true"
+			android:screenOrientation="landscape"
+			android:configChanges="orientation|keyboardHidden" />
+
 		<service android:name=".RockboxService">
 			<intent-filter>
 				<action android:name="android.intent.action.MAIN" />

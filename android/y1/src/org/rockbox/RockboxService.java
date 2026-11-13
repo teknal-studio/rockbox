@@ -45,6 +45,8 @@ import android.app.Service;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.BroadcastReceiver;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.IBinder;
@@ -86,6 +88,10 @@ public class RockboxService extends Service
 
     /* locals needed for the c code and Rockbox state */
     private static volatile boolean rockbox_running;
+    /* true while Rockbox's native main() runs (Y2DiskMode) */
+    static volatile boolean nativeRunning;
+    /* Rockbox's native main() has run in this process (Y2DiskMode) */
+    static volatile boolean nativeStarted;
     private Activity mCurrentActivity = null;
     private RunForegroundManager mFgRunner;
     private MediaButtonReceiver mMediaButtonReceiver;
@@ -130,6 +136,10 @@ public class RockboxService extends Service
 
         loadConfig();
         Connectivity.setContext(this);
+
+        /* Y2: share storage by itself when plugged into a USB host */
+        if ("Y2".equals(android.os.Build.DEVICE))
+            new Y2DiskMode(this).start();
     }
 
     public static RockboxService getInstance()
@@ -215,15 +225,39 @@ public class RockboxService extends Service
         return START_STICKY;
     }
 
+    private boolean startPending = false;
+
     private void startService()
     {
-        while (!Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState())) {
-            try {
-                Log.d("RockboxService", "SD not ready yet, postponing start.");
-                Thread.sleep(100); // wait a little bit before checkign again if the SD is mounted
-            } catch (InterruptedException e) {
-                e.printStackTrace();
+        /* Rockbox's home (/sdcard/.rockbox) must be mounted: it is away while
+         * shared over USB and while Android checks it afterwards. Wait for
+         * it without blocking the main thread, so broadcasts (USB disk mode,
+         * see Y2DiskMode) and the activity keep running meanwhile. */
+        if (!Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState())
+                || Y2DiskMode.holdsStart()) {
+            if (!startPending) {
+                startPending = true;
+                Log.d("RockboxService", "storage not ready, start postponed");
+                BroadcastReceiver retry = new BroadcastReceiver() {
+                    @Override
+                    public void onReceive(Context c, Intent i) {
+                        if (!Environment.MEDIA_MOUNTED.equals(
+                                Environment.getExternalStorageState())
+                            || Y2DiskMode.holdsStart())
+                            return;
+                        unregisterReceiver(this);
+                        startPending = false;
+                        startService();
+                    }
+                };
+                IntentFilter f = new IntentFilter(Intent.ACTION_MEDIA_MOUNTED);
+                f.addDataScheme("file");
+                registerReceiver(retry, f);
+                /* unplugged from a host that never got the storage */
+                registerReceiver(retry,
+                        new IntentFilter("android.intent.action.UMS_DISCONNECTED"));
             }
+            return;
         }
         final Object lock = new Object();
         Thread rb = new Thread(new Runnable()
@@ -245,7 +279,6 @@ public class RockboxService extends Service
                 }).start();
 
                 final int BUFFER = 8*1024;
-                String rockboxDirPath = "/data/data/org.rockbox/app_rockbox/.rockbox/";
                 String rockboxCreditsPath = "/sdcard/.rockbox/rocks/viewers";
                 String rockboxSdDirPath = "/sdcard/.rockbox/";
 
@@ -262,10 +295,14 @@ public class RockboxService extends Service
                     libMisc = new File("/system/lib/rockbox/libmisc.so");
                 /* use arbitrary file to determine whether extracting is needed */
                 File arbitraryFile = new File(rockboxCreditsPath, "credits.rock");
-                File rockboxInfoFile = new File(rockboxSdDirPath, "rockbox-info.txt");
-                /* unzip newer or doesnt exist */
+                /* Unzip when libmisc.so changed since the last unzip. The
+                 * stamp lives in private storage: file times on /sdcard
+                 * can't be set reliably, and the Y2's clock starts in 2022,
+                 * so comparing times there misses firmware updates. */
+                final File stampFile = new File(getFilesDir(), "libmisc.stamp");
+                final String stamp = libMisc.lastModified() + ":" + libMisc.length();
                 boolean doExtract = !arbitraryFile.exists()
-                        || (libMisc.lastModified() > arbitraryFile.lastModified());
+                        || !stamp.equals(readFirstLine(stampFile));
 
                 /* load library before unzipping which may take a while
                  * but at least tell if unzipping is going to be done before*/
@@ -279,14 +316,7 @@ public class RockboxService extends Service
 
                 if (doExtract)
                 {
-                    boolean extractToSd = false;
-                    if(!rockboxInfoFile.exists()) {
-                        extractToSd = true;
-                        Log.d("RockboxService", "extracting resources to SD card");
-                    }
-                    else {
-                        Log.d("RockboxService", "extracting resources to internal memory");
-                    }
+                    Log.d("RockboxService", "extracting resources to /sdcard/.rockbox");
                     try
                     {
                         Bundle progressData = new Bundle();
@@ -302,16 +332,10 @@ public class RockboxService extends Service
                            /* strip off /sdcard/.rockbox when extracting */
                            String fileName = entry.getName();
                            int slashIndex = fileName.indexOf('/', 1);
-                           /* codecs are now stored as libs, only keep rocks on internal */
-                           if(extractToSd == false
-                               || fileName.substring(slashIndex).startsWith("/rocks"))
-                           {
-                               file = new File(rockboxDirPath + fileName.substring(slashIndex));
-                           }
-                           else
-                           {
-                               file = new File("/sdcard" + fileName.substring(slashIndex));
-                           }
+                           /* Entries are "sdcard/.rockbox/...". Rockbox reads its
+                            * files from /sdcard/.rockbox, so every unzip, not just
+                            * the first, goes there. */
+                           file = new File("/sdcard" + fileName.substring(slashIndex));
 
                            if (!entry.isDirectory())
                            {
@@ -337,7 +361,7 @@ public class RockboxService extends Service
                            progressData.putInt("value", progressData.getInt("value", 0) + 1);
                            putResult(RESULT_LIB_LOAD_PROGRESS, progressData);
                         }
-                        arbitraryFile.setLastModified(libMisc.lastModified());
+                        writeText(stampFile, stamp + "\n", false);
                     } catch(Exception e) {
                         Log.d("RockboxService", "Exception when unzipping", e);
                         Bundle bundle = new Bundle();
@@ -371,6 +395,11 @@ public class RockboxService extends Service
                         strm.write("qs right: repeat\n");
                         strm.write("qs bottom: brightness\n");
                         strm.close();
+                        /* the firmware's own first-boot settings (theme,
+                         * playlist folder), shipped in libmisc.so */
+                        File defaults = new File(rockboxSdDirPath, "defaults.cfg");
+                        if (defaults.exists())
+                            writeText(rockboxConfig, readText(defaults), true);
                     } catch(Exception e) {
                         Log.d("RockboxService", "Exception when writing default config", e);
                     }
@@ -379,8 +408,12 @@ public class RockboxService extends Service
                 /* Start native code */
                 putResult(RESULT_INVOKING_MAIN);
 
+                nativeRunning = nativeStarted = true;
                 main();
+                nativeRunning = false;
 
+                /* Y2: it exited to share the storage over USB */
+                Y2DiskMode.rockboxExited();
                 putResult(RESULT_ROCKBOX_EXIT);
 
                 Log.d("RockboxService", "Stop service: main() returned");
@@ -821,5 +854,35 @@ public class RockboxService extends Service
         if (wakeLock != null && wakeLock.isHeld()) {
             wakeLock.release();
         }
+    }
+
+    private static String readFirstLine(File f)
+    {
+        try {
+            BufferedReader r = new BufferedReader(new FileReader(f));
+            try { return r.readLine(); } finally { r.close(); }
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private static String readText(File f) throws IOException
+    {
+        StringBuilder sb = new StringBuilder();
+        BufferedReader r = new BufferedReader(new FileReader(f));
+        try {
+            String line;
+            while ((line = r.readLine()) != null)
+                sb.append(line).append('\n');
+        } finally {
+            r.close();
+        }
+        return sb.toString();
+    }
+
+    private static void writeText(File f, String text, boolean append) throws IOException
+    {
+        OutputStreamWriter w = new OutputStreamWriter(new FileOutputStream(f, append));
+        try { w.write(text); } finally { w.close(); }
     }
 }
