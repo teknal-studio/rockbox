@@ -34,6 +34,14 @@
 			android:screenOrientation="landscape"
 			android:configChanges="orientation|keyboardHidden" />
 
+		<!-- Y2: shown while the playlists sync from a new rekordbox export -->
+		<activity android:name=".Y2PlaylistSyncActivity"
+			android:launchMode="singleTask"
+			android:taskAffinity=""
+			android:excludeFromRecents="true"
+			android:screenOrientation="landscape"
+			android:configChanges="orientation|keyboardHidden" />
+
 		<service android:name=".RockboxService">
 			<intent-filter>
 				<action android:name="android.intent.action.MAIN" />

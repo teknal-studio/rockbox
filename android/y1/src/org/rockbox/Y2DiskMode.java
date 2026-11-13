@@ -22,7 +22,6 @@ import android.content.IntentFilter;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.Process;
 import android.os.storage.StorageManager;
 import android.util.Log;
 import java.io.File;
@@ -52,15 +51,9 @@ import java.lang.reflect.Method;
 final class Y2DiskMode
 {
     private static final String TAG = "Y2DiskMode";
-    /* the Y2's native code exits Rockbox cleanly on this key; the Y2 has no
-     * Stop key (see buttonHandler in button-innioasis-y1.c) */
-    private static final int KEYCODE_EXIT = android.view.KeyEvent.KEYCODE_MEDIA_STOP;
     private static final String[] VOLUMES = { "/storage/sdcard0", "/storage/sdcard1" };
     /* let the USB connection settle before sharing */
     private static final long SETTLE_MS = 1000;
-    /* share anyway if Rockbox hasn't exited by then: it exits within half
-     * a second or not at all */
-    private static final long EXIT_TIMEOUT_MS = 2000;
     /* this process ends once MountService has shared the storage (checked
      * this often), or after END_PROCESS_MAX_MS whatever happened: ending it
      * earlier lets Android restart Rockbox while the storage is still
@@ -81,13 +74,6 @@ final class Y2DiskMode
         public void run() { share(); }
     };
 
-    private final Runnable exitTimeout = new Runnable() {
-        public void run() {
-            Log.w(TAG, "Rockbox didn't exit in time, sharing anyway");
-            shareAndEnd();
-        }
-    };
-
     private final Runnable endProcess = new Runnable() {
         public void run() {
             long now = System.currentTimeMillis();
@@ -100,8 +86,7 @@ final class Y2DiskMode
                 handler.postDelayed(this, END_PROCESS_MS);
                 return;
             }
-            Log.d(TAG, "ending the process; Rockbox restarts after the unplug");
-            Process.killProcess(Process.myPid());
+            Y2RockboxHandover.endProcess();
         }
     };
 
@@ -118,10 +103,8 @@ final class Y2DiskMode
                 handler.removeCallbacks(tryShare);
                 /* unplugged before sharing: Rockbox may have exited already,
                  * and ending the process restarts it */
-                if (exitRequested && !usbMassStorageEnabled()) {
-                    handler.removeCallbacks(exitTimeout);
+                if (exitRequested && !usbMassStorageEnabled())
                     handler.postDelayed(endProcess, END_PROCESS_MS);
-                }
             } else if (Intent.ACTION_MEDIA_SHARED.equals(action)) {
                 /* shared, also by a share that was still under way when
                  * this process started: cover Rockbox while it waits */
@@ -164,20 +147,6 @@ final class Y2DiskMode
             schedule();
     }
 
-    /** RockboxService: Rockbox's main() returned. */
-    static void rockboxExited()
-    {
-        final Y2DiskMode d = instance;
-        if (d == null || !d.exitRequested)
-            return;
-        d.handler.post(new Runnable() {
-            public void run() {
-                d.handler.removeCallbacks(d.exitTimeout);
-                d.shareAndEnd();
-            }
-        });
-    }
-
     private void schedule()
     {
         handler.removeCallbacks(tryShare);
@@ -208,14 +177,9 @@ final class Y2DiskMode
         }
         Y2DiskModeActivity.show(ctx);
         exitRequested = true;
-        if (RockboxService.nativeRunning) {
-            Log.d(TAG, "asking Rockbox to exit before sharing");
-            RockboxFramebuffer.buttonHandler(KEYCODE_EXIT, true);
-            RockboxFramebuffer.buttonHandler(KEYCODE_EXIT, false);
-            handler.postDelayed(exitTimeout, EXIT_TIMEOUT_MS);
-        } else {
-            shareAndEnd();
-        }
+        Y2RockboxHandover.exitThen(new Runnable() {
+            public void run() { shareAndEnd(); }
+        });
     }
 
     private void shareAndEnd()

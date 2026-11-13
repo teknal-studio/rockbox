@@ -38,6 +38,9 @@ final class Y2PlaylistStore
     /** Bump when the generated output changes, so every Y2 syncs again. */
     static final int GENERATOR_VERSION = 1;
 
+    /** Why the last sync failed, for the log; null after a success. */
+    static volatile String lastError;
+
     static String stampOf(File pdb)
     {
         return pdb.length() + ":" + pdb.lastModified() + ":" + GENERATOR_VERSION;
@@ -72,8 +75,10 @@ final class Y2PlaylistStore
             }
             delete(old);
             writeStamp(stampFile, stamp + " ok");
+            lastError = null;
             return true;
         } catch (Exception e) {
+            lastError = e.toString();
             delete(fresh);
             try {
                 writeStamp(stampFile, stamp + " failed");
@@ -151,7 +156,7 @@ final class Y2PlaylistStore
             }
         };
         boolean ok = sync(pdb, live, "/storage/sdcard1", times, stamp, p);
-        System.out.println((ok ? "synced" : "not synced") + " in "
+        System.out.println((ok ? "synced" : "not synced (" + lastError + ")") + " in "
                            + (System.currentTimeMillis() - start) + " ms");
         System.exit(ok ? 0 : 1);
     }

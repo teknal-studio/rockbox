@@ -138,8 +138,12 @@ public class RockboxService extends Service
         Connectivity.setContext(this);
 
         /* Y2: share storage by itself when plugged into a USB host */
-        if ("Y2".equals(android.os.Build.DEVICE))
+        if ("Y2".equals(android.os.Build.DEVICE)) {
             new Y2DiskMode(this).start();
+            /* keep the Playlists menu in step with the card's rekordbox
+             * export (before Rockbox's start, which it may hold) */
+            Y2PlaylistSync.start(this);
+        }
     }
 
     public static RockboxService getInstance()
@@ -234,7 +238,7 @@ public class RockboxService extends Service
          * it without blocking the main thread, so broadcasts (USB disk mode,
          * see Y2DiskMode) and the activity keep running meanwhile. */
         if (!Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState())
-                || Y2DiskMode.holdsStart()) {
+                || Y2DiskMode.holdsStart() || Y2PlaylistSync.holdsStart()) {
             if (!startPending) {
                 startPending = true;
                 Log.d("RockboxService", "storage not ready, start postponed");
@@ -243,7 +247,7 @@ public class RockboxService extends Service
                     public void onReceive(Context c, Intent i) {
                         if (!Environment.MEDIA_MOUNTED.equals(
                                 Environment.getExternalStorageState())
-                            || Y2DiskMode.holdsStart())
+                            || Y2DiskMode.holdsStart() || Y2PlaylistSync.holdsStart())
                             return;
                         unregisterReceiver(this);
                         startPending = false;
@@ -256,6 +260,8 @@ public class RockboxService extends Service
                 /* unplugged from a host that never got the storage */
                 registerReceiver(retry,
                         new IntentFilter("android.intent.action.UMS_DISCONNECTED"));
+                /* a playlist sync that held the start is done */
+                registerReceiver(retry, new IntentFilter(Y2PlaylistSync.ACTION_RETRY_START));
             }
             return;
         }
@@ -412,8 +418,8 @@ public class RockboxService extends Service
                 main();
                 nativeRunning = false;
 
-                /* Y2: it exited to share the storage over USB */
-                Y2DiskMode.rockboxExited();
+                /* Y2: it exited for disk mode or the playlist sync */
+                Y2RockboxHandover.rockboxExited();
                 putResult(RESULT_ROCKBOX_EXIT);
 
                 Log.d("RockboxService", "Stop service: main() returned");
