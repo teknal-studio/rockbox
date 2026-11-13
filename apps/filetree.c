@@ -297,6 +297,41 @@ static int compare(const void* p1, const void* p2)
 }
 
 /* load and sort directory into the tree's cache. returns NULL on failure. */
+#ifdef INNIOASIS_Y2
+/* Y2: the playlist tree the Y2 mirrors from a rekordbox export
+ * (Y2PlaylistSync) lists each folder's entries in rekordbox order in a
+ * ".order" file, one name per line, since the Y2's storage doesn't keep the
+ * file times that would carry it. Each listed entry gets its position as
+ * its time, so "sort playlists: oldest" shows rekordbox's order; entries
+ * not listed keep their real times, which are larger, and come after. */
+static void apply_order_file(struct tree_context *c, const char *dirname)
+{
+    char path[MAX_PATH], line[MAX_PATH];
+    int fd, i;
+    unsigned pos = 0;
+
+    if (snprintf(path, sizeof(path), "%s/.order", dirname) >= (int)sizeof(path))
+        return;
+    fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return;
+    while (read_line(fd, line, sizeof(line)) > 0)
+    {
+        pos++;
+        for (i = 0; i < c->filesindir; i++)
+        {
+            struct entry *e = tree_get_entry_at(c, i);
+            if (e && !strcmp(e->name, line))
+            {
+                e->time_write = pos;
+                break;
+            }
+        }
+    }
+    close(fd);
+}
+#endif
+
 int ft_load(struct tree_context* c, const char* tempdir)
 {
     if (c->out_of_tree > 0) /* something else is loaded */
@@ -427,6 +462,10 @@ int ft_load(struct tree_context* c, const char* tempdir)
     c->filesindir = files_in_dir;
     c->dirlength = files_in_dir;
     closedir(dir);
+#ifdef INNIOASIS_Y2
+    if (*c->dirfilter == SHOW_M3U)
+        apply_order_file(c, tempdir ? tempdir : c->currdir);
+#endif
 
     /* allow directories to be sorted into file list */
     cmp_data.sort_dir = (*c->dirfilter == SHOW_PLUGINS || *c->dirfilter == SHOW_M3U) ?

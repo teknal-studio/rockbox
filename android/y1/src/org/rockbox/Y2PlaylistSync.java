@@ -113,18 +113,11 @@ final class Y2PlaylistSync
             }
         };
         long start = System.currentTimeMillis();
-        boolean ok = Y2PlaylistStore.sync(pdb, live, CARD, true, stampFile(), p);
-        boolean times = ok;
-        if (!ok) {
-            /* most likely the file times couldn't be set: playlists without
-             * the rekordbox order beat stale ones */
-            Log.w(TAG, "sync with times failed: " + Y2PlaylistStore.lastError
-                       + "; trying without times");
-            ok = Y2PlaylistStore.sync(pdb, live, CARD, false, stampFile(), p);
-        }
+        /* no file times: the Y2's storage doesn't keep them; the .order
+         * files carry the rekordbox order (Y2PlaylistWriter) */
+        boolean ok = Y2PlaylistStore.sync(pdb, live, CARD, false, stampFile(), p);
         Log.i(TAG, (ok ? "synced" : "not synced: " + Y2PlaylistStore.lastError)
-                   + " to " + live + " in " + (System.currentTimeMillis() - start)
-                   + " ms, times " + (times ? "set" : "not set"));
+                   + " to " + live + " in " + (System.currentTimeMillis() - start) + " ms");
         final boolean done = ok;
         main.post(new Runnable() {
             public void run() { finish(done); }

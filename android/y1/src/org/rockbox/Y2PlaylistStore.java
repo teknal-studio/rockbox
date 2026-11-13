@@ -36,7 +36,7 @@ import java.io.IOException;
 final class Y2PlaylistStore
 {
     /** Bump when the generated output changes, so every Y2 syncs again. */
-    static final int GENERATOR_VERSION = 1;
+    static final int GENERATOR_VERSION = 2;
 
     /** Why the last sync failed, for the log; null after a success. */
     static volatile String lastError;

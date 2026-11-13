@@ -31,6 +31,10 @@ import java.util.Set;
  * names that clash, same lines, and, with setTimes, the same modified times,
  * which carry the rekordbox order for "sort playlists: oldest".
  *
+ * The Y2's internal storage doesn't keep those times, so each folder also
+ * gets ORDER_FILE: its entries' names in rekordbox order, one per line,
+ * which the fork's playlist catalog reads (apps/filetree.c).
+ *
  * Plain Java (no Android classes).
  */
 final class Y2PlaylistWriter
@@ -39,6 +43,7 @@ final class Y2PlaylistWriter
      * than FAT's 2 second time resolution */
     static final long ORDER_EPOCH = 1577836800L;
     static final long ORDER_STEP = 10L;
+    static final String ORDER_FILE = ".order";
 
     interface Progress
     {
@@ -82,6 +87,7 @@ final class Y2PlaylistWriter
     private void visit(int parent, File dir) throws IOException
     {
         Set<String> used = new HashSet<String>();
+        StringBuilder order = new StringBuilder();
         List<Y2Pdb.Node> kids = db.children(parent);
         int pos = 0;
         for (Y2Pdb.Node n : kids) {
@@ -90,6 +96,7 @@ final class Y2PlaylistWriter
             for (int i = 2; used.contains(casefold(name)); i++)
                 name = base + " (" + i + ")";
             used.add(casefold(name));
+            order.append(n.folder ? name : name + ".m3u8").append('\n');
             long stamp = (ORDER_EPOCH + pos * ORDER_STEP) * 1000L;
             if (n.folder) {
                 folders++;
@@ -111,15 +118,22 @@ final class Y2PlaylistWriter
                   .append(cardRoot).append(t.path).append('\n');
             }
             File f = new File(dir, name + ".m3u8");
-            FileOutputStream out = new FileOutputStream(f);
-            try {
-                out.write(sb.toString().getBytes("UTF-8"));
-            } finally {
-                out.close();
-            }
+            writeFile(f, sb.toString());
             time(f, stamp);
             if (progress != null)
                 progress.playlistWritten(playlists, total);
+        }
+        if (!kids.isEmpty())
+            writeFile(new File(dir, ORDER_FILE), order.toString());
+    }
+
+    private static void writeFile(File f, String text) throws IOException
+    {
+        FileOutputStream out = new FileOutputStream(f);
+        try {
+            out.write(text.getBytes("UTF-8"));
+        } finally {
+            out.close();
         }
     }
 
