@@ -521,13 +521,23 @@ static int item_callback(int action,
 MENUITEM_RETURNVALUE(shortcut_menu, ID2P(LANG_SHORTCUTS), GO_TO_SHORTCUTMENU,
                         NULL, Icon_Bookmark);
 
-MENUITEM_RETURNVALUE(file_browser, ID2P(LANG_DIR_BROWSER), GO_TO_FILEBROWSER,
+#ifdef INNIOASIS_Y2
+/* the Y2's main menu says what each item is (English only, not voiced) */
+#define ROOT_FILES_LABEL    "Browse Filesystem"
+#define ROOT_DB_LABEL       "Music Database"
+#define ROOT_PLUGINS_LABEL  "Rockbox Plugins"
+#else
+#define ROOT_FILES_LABEL    ID2P(LANG_DIR_BROWSER)
+#define ROOT_DB_LABEL       ID2P(LANG_TAGCACHE)
+#define ROOT_PLUGINS_LABEL  ID2P(LANG_PLUGINS)
+#endif
+MENUITEM_RETURNVALUE(file_browser, ROOT_FILES_LABEL, GO_TO_FILEBROWSER,
                         NULL, Icon_file_view_menu);
 #ifdef HAVE_TAGCACHE
-MENUITEM_RETURNVALUE(db_browser, ID2P(LANG_TAGCACHE), GO_TO_DBBROWSER,
+MENUITEM_RETURNVALUE(db_browser, ROOT_DB_LABEL, GO_TO_DBBROWSER,
                         NULL, Icon_Audio);
 #endif
-MENUITEM_RETURNVALUE(rocks_browser, ID2P(LANG_PLUGINS), GO_TO_BROWSEPLUGINS,
+MENUITEM_RETURNVALUE(rocks_browser, ROOT_PLUGINS_LABEL, GO_TO_BROWSEPLUGINS,
                         NULL, Icon_Plugin);
 
 static char *get_wps_item_name(int selected_item, void * data,
@@ -564,6 +574,27 @@ static struct menu_callback_with_desc root_menu_desc = {
 
 static struct menu_table menu_table[] = {
     /* Order here represents the default ordering */
+#ifdef INNIOASIS_Y2
+    /* the Y2: an iPod-like menu, playback and the rekordbox playlists first */
+    { "wps", &wps_item },
+    { "playlists", &playlists },
+#ifdef HAVE_TAGCACHE
+    { "database", &db_browser },
+#endif
+    { "fm_radio_app", &fm_radio_app_item },
+#if CONFIG_TUNER
+    { "radio", &fm },
+#endif
+    { "files", &file_browser },
+    { "plugins", &rocks_browser },
+    { "settings", &menu_ },
+    { "system_menu", &system_menu_ },
+#ifdef HAVE_RECORDING
+    { "recording", &rec },
+#endif
+    { "bookmarks", &bookmarks },
+    { "shortcuts", &shortcut_menu },
+#else
     { "bookmarks", &bookmarks },
     { "files", &file_browser },
 #ifdef HAVE_TAGCACHE
@@ -584,6 +615,7 @@ static struct menu_table menu_table[] = {
     { "plugins", &rocks_browser },
     { "system_menu", &system_menu_ },
     { "shortcuts", &shortcut_menu },
+#endif /* INNIOASIS_Y2 */
 };
 #define MAX_MENU_ITEMS (sizeof(menu_table) / sizeof(struct menu_table))
 static struct menu_item_ex *root_menu__[MAX_MENU_ITEMS];
