@@ -90,6 +90,11 @@ void wheel_send_events(bool send);
 int button_apply_acceleration(const unsigned int data);
 #endif
 
+#ifdef INNIOASIS_Y2
+/* the Y2's software hold switch is on (button-innioasis-y1.c) */
+bool y2_hold_active(void);
+#endif
+
 #define BUTTON_NONE         0x00000000
 
 /* Button modifiers */
