@@ -83,7 +83,7 @@ public class RockboxFramebuffer extends SurfaceView
      * the media keys above. A Y2 ROM can map them in its key layout, which
      * also lets them reach the media button receiver with the screen off.
      * This translation covers a ROM that doesn't. */
-    private static final boolean IS_Y2 = "Y2".equals(android.os.Build.DEVICE);
+    static final boolean IS_Y2 = "Y2".equals(android.os.Build.DEVICE);
 
     static int translateKey(int keyCode) {
         if (!IS_Y2)
@@ -234,6 +234,14 @@ public class RockboxFramebuffer extends SurfaceView
             return true;
         }
         
+        /* Y2: Back goes to the hold switch, which hands Rockbox each
+         * whole press on release (Y2Hold); Android's repeats add nothing */
+        if (IS_Y2 && keyCode == BACK_KEYCODE) {
+            if (event.getRepeatCount() == 0)
+                buttonHandler(keyCode, true);
+            return true;
+        }
+
         if (keyCode == CENTER_KEYCODE) {
             if (event.getRepeatCount() == 0) {
                 centerPressStartTime = event.getEventTime();
@@ -294,6 +302,8 @@ public class RockboxFramebuffer extends SurfaceView
         if (IS_Y2 && (keyCode == KeyEvent.KEYCODE_VOLUME_UP
                       || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN))
             return true; /* handled on key down */
+        if (IS_Y2 && keyCode == BACK_KEYCODE)
+            return buttonHandler(keyCode, false);
         long currentTime = System.currentTimeMillis();
         if (keyCode == CENTER_KEYCODE) {
 
@@ -359,8 +369,27 @@ public class RockboxFramebuffer extends SurfaceView
     }
 
     private native void touchHandler(boolean down, int x, int y);
-    public native static boolean buttonHandler(int keycode, boolean state);
-    public native static boolean buttonHandlerRepeat(int keycode);
+    /* Every button event for Rockbox comes through these two: the keys
+     * here, and the media button broadcasts (MediaButtonReceiver,
+     * RockboxService) that bring the wheel with the screen off. On the Y2
+     * the hold switch decides first (Y2HoldOverlay). */
+    public static boolean buttonHandler(int keycode, boolean state)
+    {
+        return IS_Y2 ? Y2HoldOverlay.key(keycode, state)
+                     : nativeButtonHandler(keycode, state);
+    }
+
+    public static boolean buttonHandlerRepeat(int keycode)
+    {
+        return IS_Y2 ? Y2HoldOverlay.repeat(keycode)
+                     : nativeButtonHandlerRepeat(keycode);
+    }
+
+    native static boolean nativeButtonHandler(int keycode, boolean state);
+    native static boolean nativeButtonHandlerRepeat(int keycode);
+    /* Y2: a whole Back press, on release; the hold flag for the theme */
+    native static void nativeBackPress(boolean longPress);
+    native static void nativeSetHold(boolean on);
     public native static void triggerVibrationNative(int baseDuration, int boostDuration);
 
     private native void nativeSurfaceCreated(SurfaceHolder holder);

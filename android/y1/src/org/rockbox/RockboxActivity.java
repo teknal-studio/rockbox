@@ -72,7 +72,7 @@ public class RockboxActivity extends Activity
                         if (loadingdialog != null)
                             loadingdialog.dismiss();
                         fb = new RockboxFramebuffer(RockboxActivity.this);
-                        setContentView(fb);
+                        setContentView(Y2HoldOverlay.wrap(RockboxActivity.this, fb));
                         fb.requestFocus();
                         break;
                     case RockboxService.RESULT_LIB_LOAD_PROGRESS:
@@ -89,7 +89,7 @@ public class RockboxActivity extends Activity
                         if (!unzip) /* defer to RESULT_INVOKING_MAIN */
                         {
                             fb = new RockboxFramebuffer(RockboxActivity.this);
-                            setContentView(fb);
+                            setContentView(Y2HoldOverlay.wrap(RockboxActivity.this, fb));
                             fb.requestFocus();
                         }
                         setServiceActivity(true);
@@ -117,7 +117,7 @@ public class RockboxActivity extends Activity
     {
         super.onResume();
         RockboxFramebuffer fb = new RockboxFramebuffer(this);
-        setContentView(fb);
+        setContentView(Y2HoldOverlay.wrap(RockboxActivity.this, fb));
         fb.requestFocus();
         setVisible(true);
         setServiceActivity(true);
