@@ -398,6 +398,11 @@ Java_org_rockbox_RockboxFramebuffer_nativeBackPress(JNIEnv *env, jclass class,
 {
     (void)env;
     (void)class;
+    /* Before Rockbox runs (its start postponed for disk mode or a playlist
+     * sync) there is nothing to go back from, and waiting would block
+     * Android's main thread, and with it the broadcasts that start Rockbox */
+    if (!is_rockbox_ready())
+        return;
     wait_rockbox_ready();
     reset_poweroff_timer();
     button_queue_post(BUTTON_MENU, 0);
@@ -422,7 +427,8 @@ Java_org_rockbox_RockboxFramebuffer_nativeSetHold(JNIEnv *env, jclass class,
     (void)env;
     (void)class;
     y2_hold = on;
-    button_queue_post(BUTTON_REDRAW, 0); /* repaint the skin's padlock */
+    if (is_rockbox_ready()) /* else the first paint shows it */
+        button_queue_post(BUTTON_REDRAW, 0); /* repaint the skin's padlock */
 }
 /* Y2 hold: end */
 #endif
