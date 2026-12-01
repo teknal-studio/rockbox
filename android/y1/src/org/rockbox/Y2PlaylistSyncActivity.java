@@ -41,6 +41,8 @@ public class Y2PlaylistSyncActivity extends Activity
     /* the latest state, for a screen that comes up after it changed */
     private static int done = 0, total = 0;
     private static boolean failed = false;
+    /* hide() came first: a screen that comes up after it closes at once */
+    private static boolean hidden = false;
 
     private TextView title, subtitle, count;
 
@@ -48,6 +50,7 @@ public class Y2PlaylistSyncActivity extends Activity
     {
         done = total = 0;
         failed = false;
+        hidden = false;
         Intent i = new Intent(ctx, Y2PlaylistSyncActivity.class);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
         ctx.startActivity(i);
@@ -70,6 +73,7 @@ public class Y2PlaylistSyncActivity extends Activity
 
     static void hide()
     {
+        hidden = true;
         Y2PlaylistSyncActivity a = current;
         if (a != null)
             a.finish();
@@ -97,6 +101,8 @@ public class Y2PlaylistSyncActivity extends Activity
         setContentView(box);
         current = this;
         update();
+        if (hidden)
+            finish();
     }
 
     private TextView line(int sp, boolean bold)

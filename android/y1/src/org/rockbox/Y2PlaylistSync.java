@@ -132,7 +132,11 @@ final class Y2PlaylistSync
         } else {
             Y2PlaylistSyncActivity.failed();
             main.postDelayed(new Runnable() {
-                public void run() { restartRockbox(); }
+                public void run() {
+                    /* it swallows the keys: Rockbox behind it is unusable */
+                    Y2PlaylistSyncActivity.hide();
+                    restartRockbox();
+                }
             }, FAILED_SHOWN_MS);
         }
     }
