@@ -373,14 +373,23 @@ public class RockboxFramebuffer extends SurfaceView
      * here, and the media button broadcasts (MediaButtonReceiver,
      * RockboxService) that bring the wheel with the screen off. On the Y2
      * the hold switch decides first (Y2HoldOverlay). */
+    /* The native handlers wait, on the calling (main) thread, until
+     * Rockbox's core runs. While its start is postponed (disk mode, a
+     * playlist sync) or after it exited for one, that never happens, and
+     * the broadcasts that would start it queue behind the wait: drop the
+     * key (taken, so Android doesn't act on it either). */
     public static boolean buttonHandler(int keycode, boolean state)
     {
+        if (!RockboxService.nativeRunning)
+            return true;
         return IS_Y2 ? Y2HoldOverlay.key(keycode, state)
                      : nativeButtonHandler(keycode, state);
     }
 
     public static boolean buttonHandlerRepeat(int keycode)
     {
+        if (!RockboxService.nativeRunning)
+            return true;
         return IS_Y2 ? Y2HoldOverlay.repeat(keycode)
                      : nativeButtonHandlerRepeat(keycode);
     }
