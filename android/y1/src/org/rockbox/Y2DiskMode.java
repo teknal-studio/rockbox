@@ -195,7 +195,7 @@ final class Y2DiskMode
             call("enableUsbMassStorage");
         }
         /* Rockbox's native state can't start twice in one process */
-        if (RockboxService.nativeStarted)
+        if (Y2StartGate.SHARED.processUsed())
             handler.postDelayed(endProcess, END_PROCESS_MS);
         else
             exitRequested = false;

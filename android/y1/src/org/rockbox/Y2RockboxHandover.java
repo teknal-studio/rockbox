@@ -42,8 +42,6 @@ final class Y2RockboxHandover
 
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static Runnable pending;
-    /* Rockbox was asked to step aside; whoever asked ends the process */
-    private static volatile boolean handingOver = false;
 
     private static final Runnable timeout = new Runnable() {
         public void run() {
@@ -56,22 +54,39 @@ final class Y2RockboxHandover
      * afterExit on the main thread. */
     static void exitThen(Runnable afterExit)
     {
-        if (!RockboxService.nativeRunning) {
+        switch (Y2StartGate.SHARED.handOver()) {
+        case Y2StartGate.NOW:
             afterExit.run();
+            return;
+        case Y2StartGate.AFTER_PREPARATION:
+            /* Rockbox is getting ready to start: startCancelled() runs it
+             * when its start thread gets there */
+            Log.d(TAG, "waiting for Rockbox's start to be cancelled");
+            pending = afterExit;
             return;
         }
         pending = afterExit;
-        handingOver = true;
         Log.d(TAG, "asking Rockbox to exit");
-        RockboxFramebuffer.buttonHandler(KEYCODE_EXIT, true);
-        RockboxFramebuffer.buttonHandler(KEYCODE_EXIT, false);
+        /* straight to the native side: Rockbox has claimed its start, so
+         * its brief wait for the core ends, even if nativeRunning (which
+         * the Java key wrappers check) isn't set yet */
+        RockboxFramebuffer.nativeButtonHandler(KEYCODE_EXIT, true);
+        RockboxFramebuffer.nativeButtonHandler(KEYCODE_EXIT, false);
         main.postDelayed(timeout, EXIT_TIMEOUT_MS);
     }
 
     /** RockboxService: Rockbox's main() returned because exitThen asked,
      * so the service must stay up (its onDestroy ends the process, and the
      * work with it) until that work calls endProcess. */
-    static boolean handingOver() { return handingOver; }
+    static boolean handingOver() { return Y2StartGate.SHARED.handingOver(); }
+
+    /** RockboxService: Rockbox's start was cancelled for a handover. */
+    static void startCancelled()
+    {
+        main.post(new Runnable() {
+            public void run() { runPending(); }
+        });
+    }
 
     /** RockboxService: Rockbox's main() returned. */
     static void rockboxExited()
@@ -91,10 +106,11 @@ final class Y2RockboxHandover
     }
 
     /** End the process so Android restarts Rockbox fresh; only needed once
-     * Rockbox's core has run in it. Returns false when it didn't. */
+     * Rockbox started, or its start was cancelled, in it. Returns false
+     * when neither happened. */
     static boolean endProcess()
     {
-        if (!RockboxService.nativeStarted)
+        if (!Y2StartGate.SHARED.processUsed())
             return false;
         Log.d(TAG, "ending the process; Rockbox restarts fresh");
         Process.killProcess(Process.myPid());

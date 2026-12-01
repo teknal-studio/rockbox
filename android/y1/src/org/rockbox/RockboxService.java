@@ -266,6 +266,9 @@ public class RockboxService extends Service
             return;
         }
         final Object lock = new Object();
+        /* Y2: a handover (disk mode, the playlist sync) that comes while
+         * the thread below gets ready waits for it (Y2StartGate) */
+        Y2StartGate.SHARED.prepare();
         Thread rb = new Thread(new Runnable()
         {
             public void run()
@@ -414,9 +417,18 @@ public class RockboxService extends Service
                 /* Start native code */
                 putResult(RESULT_INVOKING_MAIN);
 
+                /* Y2: the storage is about to be shared, or a sync needs
+                 * it: don't start Rockbox on it; the handover goes ahead
+                 * and then ends the process */
+                if (!Y2StartGate.SHARED.claimStart()) {
+                    Log.d("RockboxService", "start cancelled for a handover");
+                    Y2RockboxHandover.startCancelled();
+                    return;
+                }
                 nativeRunning = nativeStarted = true;
                 main();
                 nativeRunning = false;
+                Y2StartGate.SHARED.exited();
 
                 /* Y2: it exited for disk mode or the playlist sync */
                 Y2RockboxHandover.rockboxExited();
