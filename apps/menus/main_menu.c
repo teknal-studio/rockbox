@@ -583,6 +583,73 @@ MENUITEM_FUNCTION(main_menu_config_item, 0, ID2P(LANG_MAIN_MENU),
                   main_menu_config, NULL, Icon_Rockbox);
 #endif
 
+#ifdef INNIOASIS_Y2
+/***********************************/
+/*    HELP / SUPPORT (Y2)          */
+#include "viewport.h"
+#include "y2_support_qr.h"
+
+/* the QR code to the support page, with its 4-module quiet zone, between
+ * the title and the address, as large as fits; white on black */
+static void draw_help_support(struct screen *s)
+{
+    const int quiet = 4, n = Y2_SUPPORT_QR_SIZE + 2 * quiet;
+    static const char title[] = "Help / Support";
+    static const char url[] = "teknal.studio/software/y2/support";
+    struct viewport vp;
+    int w, h, x, y;
+
+    viewport_set_fullscreen(&vp, s->screen_type);
+    vp.fg_pattern = LCD_WHITE;
+    vp.bg_pattern = LCD_BLACK;
+    struct viewport *old = s->set_viewport(&vp);
+    s->clear_viewport();
+    s->getstringsize(title, &w, &h);
+    int gap = h / 2;
+    int room = MIN(vp.width, vp.height - 2 * h - 4 * gap);
+    int m = MAX(room / n, 1), side = m * n;
+    int x0 = (vp.width - side) / 2, y0 = h + 2 * gap;
+
+    s->putsxy((vp.width - w) / 2, gap, title);
+    s->fillrect(x0, y0, side, side);
+    s->set_foreground(LCD_BLACK);
+    for (y = 0; y < Y2_SUPPORT_QR_SIZE; y++)
+        for (x = 0; x < Y2_SUPPORT_QR_SIZE; x++)
+            if (y2_support_qr[y][x] == '#')
+                s->fillrect(x0 + (x + quiet) * m, y0 + (y + quiet) * m, m, m);
+    s->set_foreground(LCD_WHITE);
+    s->getstringsize(url, &w, NULL);
+    s->putsxy((vp.width - w) / 2, y0 + side + gap, url);
+    s->update_viewport();
+    s->set_viewport(old);
+}
+
+static int help_support(void)
+{
+    struct screen *s = &screens[SCREEN_MAIN];
+    int ret = 0;
+
+    viewportmanager_theme_enable(SCREEN_MAIN, false, NULL);
+    while (true)
+    {
+        draw_help_support(s);
+        int action = get_action(CONTEXT_STD, TIMEOUT_BLOCK);
+        if (action == ACTION_STD_CANCEL || action == ACTION_STD_OK)
+            break;
+        if (default_event_handler(action) == SYS_USB_CONNECTED)
+        {
+            ret = 1;
+            break;
+        }
+    }
+    viewportmanager_theme_undo(SCREEN_MAIN, false);
+    return ret;
+}
+/* English only, like the Y2's main menu labels */
+MENUITEM_FUNCTION(help_support_item, 0, "Help / Support", help_support,
+                  NULL, Icon_Questionmark);
+#endif /* INNIOASIS_Y2 */
+
 /***********************************/
 /*    MAIN MENU                    */
 
@@ -605,6 +672,9 @@ MAKE_MENU(main_menu_, ID2P(LANG_SETTINGS), NULL,
         &main_menu_config_item,
 #endif
         &manage_settings,
+#ifdef INNIOASIS_Y2
+        &help_support_item,
+#endif
         );
 /*    MAIN MENU                    */
 /***********************************/
