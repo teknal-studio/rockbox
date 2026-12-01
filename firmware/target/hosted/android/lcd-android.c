@@ -171,10 +171,17 @@ void lcd_update_rect(int x, int y, int width, int height)
  * the activity is brought in front and the RockboxFramebuffer gains focus
  *
  * Note this is considered interrupt context
+ *
+ * The Innioasis app's Java wraps this as nativeSurfaceCreated (it waits for
+ * Rockbox first); the generic Android port's Java binds surfaceCreated.
  */
+#ifdef INNIOASIS_Y1
+#define SURFACE_CREATED Java_org_rockbox_RockboxFramebuffer_nativeSurfaceCreated
+#else
+#define SURFACE_CREATED Java_org_rockbox_RockboxFramebuffer_surfaceCreated
+#endif
 JNIEXPORT void JNICALL
-Java_org_rockbox_RockboxFramebuffer_nativeSurfaceCreated(JNIEnv *env, jobject this,
-                                                     jobject surfaceholder)
+SURFACE_CREATED(JNIEnv *env, jobject this, jobject surfaceholder)
 {
     (void)surfaceholder;
     jclass rect;

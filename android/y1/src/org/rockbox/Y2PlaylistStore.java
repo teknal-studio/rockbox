@@ -64,7 +64,11 @@ final class Y2PlaylistStore
         File old = new File(live.getPath() + ".old");
         String stamp = stampOf(pdb);
         try {
-            delete(fresh); /* leftovers of an interrupted run */
+            /* leftovers of an interrupted run; a run stopped mid-swap
+             * left the only tree in old: put it back first */
+            if (!live.exists() && old.exists() && !old.renameTo(live))
+                throw new IOException("can't restore " + old);
+            delete(fresh);
             delete(old);
             Y2PlaylistWriter.write(Y2Pdb.open(pdb), fresh, cardRoot, setTimes, progress);
             if (live.exists() && !live.renameTo(old))

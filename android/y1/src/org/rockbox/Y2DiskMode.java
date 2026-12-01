@@ -157,6 +157,12 @@ final class Y2DiskMode
     {
         if (exitRequested)
             return;
+        /* a playlist sync is reading the card or swapping the tree, and
+         * sharing ends this process: share when it's done (retryShare) */
+        if (Y2PlaylistSync.holdsStart()) {
+            Log.d(TAG, "playlist sync running, sharing after it");
+            return;
+        }
         if (!(hostConnected || usbMassStorageConnected())) {
             Log.d(TAG, "host gone, not sharing");
             return;
@@ -193,6 +199,14 @@ final class Y2DiskMode
             handler.postDelayed(endProcess, END_PROCESS_MS);
         else
             exitRequested = false;
+    }
+
+    /** Y2PlaylistSync, when a sync ends: share now if a host waited. */
+    static void retryShare()
+    {
+        Y2DiskMode d = instance;
+        if (d != null && (d.hostConnected || d.usbMassStorageConnected()))
+            d.schedule();
     }
 
     /** RockboxService: a USB host is plugged in, so the storage is about to

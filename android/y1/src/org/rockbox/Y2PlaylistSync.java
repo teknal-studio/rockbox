@@ -142,7 +142,11 @@ final class Y2PlaylistSync
         syncing = false;
         /* Rockbox ran before the sync: a fresh process picks up the new
          * tree. It never ran: let its postponed start go ahead. */
-        if (!Y2RockboxHandover.endProcess())
+        if (!Y2RockboxHandover.endProcess()) {
             ctx.sendBroadcast(new Intent(ACTION_RETRY_START));
+            /* a USB host plugged in during the sync waited for it; a
+             * fresh process shares by itself */
+            Y2DiskMode.retryShare();
+        }
     }
 }
