@@ -596,7 +596,9 @@ static void draw_help_support(struct screen *s)
     const int quiet = 4, n = Y2_SUPPORT_QR_SIZE + 2 * quiet;
     static const char title[] = "Help / Support";
     static const char url[] = "teknal.studio/software/y2/support";
-    struct viewport vp;
+    /* zeroed: viewport_set_fullscreen keeps vp->buffer, and a non-NULL
+     * one is taken as the framebuffer (NULL is the screen's own) */
+    struct viewport vp = { 0 };
     int w, h, x, y;
 
     viewport_set_fullscreen(&vp, s->screen_type);
