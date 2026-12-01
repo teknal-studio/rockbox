@@ -42,6 +42,8 @@ final class Y2RockboxHandover
 
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static Runnable pending;
+    /* Rockbox was asked to step aside; whoever asked ends the process */
+    private static volatile boolean handingOver = false;
 
     private static final Runnable timeout = new Runnable() {
         public void run() {
@@ -59,11 +61,17 @@ final class Y2RockboxHandover
             return;
         }
         pending = afterExit;
+        handingOver = true;
         Log.d(TAG, "asking Rockbox to exit");
         RockboxFramebuffer.buttonHandler(KEYCODE_EXIT, true);
         RockboxFramebuffer.buttonHandler(KEYCODE_EXIT, false);
         main.postDelayed(timeout, EXIT_TIMEOUT_MS);
     }
+
+    /** RockboxService: Rockbox's main() returned because exitThen asked,
+     * so the service must stay up (its onDestroy ends the process, and the
+     * work with it) until that work calls endProcess. */
+    static boolean handingOver() { return handingOver; }
 
     /** RockboxService: Rockbox's main() returned. */
     static void rockboxExited()

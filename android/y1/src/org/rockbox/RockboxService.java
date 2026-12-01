@@ -422,6 +422,12 @@ public class RockboxService extends Service
                 Y2RockboxHandover.rockboxExited();
                 putResult(RESULT_ROCKBOX_EXIT);
 
+                /* Y2: stopping would end the process (onDestroy) under the
+                 * work Rockbox stepped aside for; that work ends it */
+                if (Y2RockboxHandover.handingOver()) {
+                    Log.d("RockboxService", "main() returned for a handover");
+                    return;
+                }
                 Log.d("RockboxService", "Stop service: main() returned");
                 stopSelf(); /* service is of no use anymore */
             }
