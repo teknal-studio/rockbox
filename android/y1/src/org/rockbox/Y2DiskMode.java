@@ -16,9 +16,11 @@
 package org.rockbox;
 
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
@@ -128,8 +130,28 @@ final class Y2DiskMode
         instance = this;
     }
 
+    /* With ADB off (a release ROM), Android's system UI opens its own
+     * full-screen "Turn on USB storage" / "USB storage in use" screen for a
+     * USB host and when the storage is shared, on top of Y2DiskModeActivity.
+     * Nothing else on the Y2 uses that screen, so it is switched off (the
+     * setting is kept across restarts; a flash resets it). Rockbox runs as
+     * the system user, which may change another package's components. */
+    private void disableAndroidUsbScreen()
+    {
+        try {
+            ctx.getPackageManager().setComponentEnabledSetting(
+                    new ComponentName("com.android.systemui",
+                            "com.android.systemui.usb.UsbStorageActivity"),
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                    PackageManager.DONT_KILL_APP);
+        } catch (Exception e) {
+            Log.e(TAG, "Android's USB storage screen stays on", e);
+        }
+    }
+
     void start()
     {
+        disableAndroidUsbScreen();
         IntentFilter usb = new IntentFilter();
         usb.addAction("android.intent.action.UMS_CONNECTED");
         usb.addAction("android.intent.action.UMS_DISCONNECTED");
