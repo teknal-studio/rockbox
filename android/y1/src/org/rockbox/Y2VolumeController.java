@@ -48,8 +48,13 @@ final class Y2VolumeController {
     synchronized void start(Snapshot saved) {
         Snapshot now = port.read();
         int n = now.allowed();
-        if (now.matches(saved) && now.max > 0 && saved.position >= 0 && saved.position <= n)
-            n = saved.position;
+        if (saved != null && !saved.muted && saved.max > 0 &&
+                saved.position >= 0 && saved.position <= saved.allowed()) {
+            if (now.matches(saved))
+                n = saved.position;
+            else if (now.muted && now.route.equals(saved.route) && now.max == saved.max)
+                beforeMute = saved; // Validate the index once Android unmutes.
+        }
         confirm(now, n);
     }
 
@@ -57,7 +62,9 @@ final class Y2VolumeController {
         Snapshot old = confirmed;
         confirmed = new Snapshot(now.route, now.index, now.max, now.muted, n);
         apply();
-        port.save(confirmed);
+        // A temporary system mute can mask the backing index as zero.
+        // Keep the last audible context across a restart while muted.
+        port.save(now.muted && beforeMute != null ? beforeMute : confirmed);
         if (old == null || old.position != n)
             port.publish(Y2Volume.nativeValue(n), old == null);
     }
