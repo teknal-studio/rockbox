@@ -1,0 +1,152 @@
+package org.rockbox;
+
+/** Serialize player commands and live mixer observations, including readback. */
+final class Y2VolumeController {
+    static final class Snapshot {
+        final String route;
+        final int index, max, position;
+        final boolean muted;
+
+        Snapshot(String route, int index, int max, boolean muted, int position) {
+            this.route = route;
+            this.index = index;
+            this.max = max;
+            this.muted = muted;
+            this.position = position;
+        }
+
+        boolean matches(Snapshot other) {
+            return other != null && route.equals(other.route) && index == other.index
+                    && max == other.max && muted == other.muted;
+        }
+
+        int allowed() {
+            return muted ? 0 : Y2Volume.floorPosition(index, max);
+        }
+    }
+
+    interface Port {
+        Snapshot read();
+        void write(int index);
+        void stereo(float left, float right);
+        void publish(int value, boolean initial);
+        void save(Snapshot snapshot);
+    }
+
+    private final Port port;
+    // Also the expected echo, scoped to the current route. Never trust a
+    // broadcast payload: several writes may have completed since it was sent.
+    private Snapshot confirmed;
+    private Snapshot beforeMute;
+    private float left = 1, right = 1;
+    private boolean silent, closed;
+
+    Y2VolumeController(Port port) {
+        this.port = port;
+    }
+
+    synchronized void start(Snapshot saved) {
+        Snapshot now = port.read();
+        int n = now.allowed();
+        if (now.matches(saved) && now.max > 0 && saved.position >= 0 && saved.position <= n)
+            n = saved.position;
+        confirm(now, n);
+    }
+
+    private void confirm(Snapshot now, int n) {
+        Snapshot old = confirmed;
+        confirmed = new Snapshot(now.route, now.index, now.max, now.muted, n);
+        apply();
+        port.save(confirmed);
+        if (old == null || old.position != n)
+            port.publish(Y2Volume.nativeValue(n), old == null);
+    }
+
+    synchronized void observed() {
+        if (closed || confirmed == null) return;
+        Snapshot now = port.read();
+        if (!now.matches(confirmed))
+            reconcile(now);
+    }
+
+    private void reconcile(Snapshot now) {
+        int n = now.allowed();
+        if (!confirmed.muted && now.muted)
+            beforeMute = confirmed;
+        if (!now.route.equals(confirmed.route)) {
+            n = Math.min(n, confirmed.position);
+            beforeMute = null;
+        } else if (!now.muted && now.matches(beforeMute)) {
+            // Android may report zero while muted. Restore the attenuation
+            // only when the unmuted stream still matches its old context.
+            n = beforeMute.position;
+        }
+        if (!now.muted) beforeMute = null;
+        confirm(now, n);
+    }
+
+    synchronized void routeChanged() {
+        observed();
+    }
+
+    synchronized void key(int delta) {
+        observed();
+        if (!closed) select(Y2Volume.step(confirmed.position, delta));
+    }
+
+    synchronized void nativeWrite(int tenths) {
+        observed();
+        if (closed) return;
+        int previous = confirmed.position;
+        select(Y2Volume.fromTenths(tenths));
+        // Native sound_set_volume has already stored the requested value.
+        // Correct it if rounding or a denied write left the player unchanged.
+        int actual = Y2Volume.nativeValue(confirmed.position);
+        if (previous == confirmed.position && actual * 10 != tenths)
+            port.publish(actual, false);
+    }
+
+    private void select(int requested) {
+        if (confirmed.max <= 0 || confirmed.muted || requested == confirmed.position)
+            return;
+        int target = Y2Volume.index(requested, confirmed.max);
+        if (target == confirmed.index) {
+            confirm(confirmed, requested);
+            return;
+        }
+
+        // Silence across the mixer transition in either direction. A denied
+        // write or a route change must never inherit the requested gain.
+        port.stereo(0, 0);
+        port.write(target);
+        Snapshot now = port.read();
+        if (now.index == target && now.max == confirmed.max && !now.muted
+                && now.route.equals(confirmed.route))
+            confirm(now, requested);
+        else if (now.matches(confirmed))
+            apply();
+        else
+            reconcile(now);
+    }
+
+    synchronized void balance(float left, float right) {
+        this.left = left;
+        this.right = right;
+        apply();
+    }
+
+    synchronized void silence(boolean active) {
+        silent = active;
+        apply();
+    }
+
+    private void apply() {
+        if (closed) return;
+        float gain = silent ? 0 : Y2Volume.gain(confirmed.position, confirmed.max, confirmed.index);
+        port.stereo(left * gain, right * gain);
+    }
+
+    synchronized void close() {
+        closed = true;
+    }
+}

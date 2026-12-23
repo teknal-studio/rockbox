@@ -19,6 +19,9 @@
  *
  ****************************************************************************/
 #include "config.h"
+#ifdef INNIOASIS_Y2
+#include "y2_volume.h"
+#endif
 #include <stdio.h>
 #include "string-extra.h"
 #include "core_alloc.h"
@@ -371,8 +374,23 @@ void draw_progressbar(struct gui_wps *gwps, struct skin_viewport* skin_viewport,
                                     length, 0, end, flags);
         }
         else
+        {
+#ifdef INNIOASIS_Y2
+            if (pb->type == SKIN_TOKEN_VOLUMEBAR && !pb->horizontal &&
+                !pb->noborder && height > 2 &&
+                !SKINOFFSETTOPTR(get_skin_buffer(gwps->data), pb->slider) &&
+                !SKINOFFSETTOPTR(get_skin_buffer(gwps->data), pb->backdrop))
+            {
+                length = height - 2;
+                end = y2_fill(global_status.volume, length);
+                /* Suppress the scrollbar's minimum one-pixel knob at mute. */
+                if (y2_empty(global_status.volume))
+                    flags |= INNER_NOFILL;
+            }
+#endif
             gui_scrollbar_draw(display, x, y, width, height,
                                length, 0, end, flags);
+        }
     }
 
     /* the held peak of a peak meter bar: a block hold_size pixels thick

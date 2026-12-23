@@ -62,6 +62,26 @@ public class RockboxPCM extends AudioTrack
         Math.max(8<<10, getMinBufferSize(samplerate, channels, encoding));
     Streamer streamer;
 
+    private static final java.util.ArrayList<Integer> pendingKeys =
+            new java.util.ArrayList<Integer>();
+    private static Y2VolumeController active;
+    private Y2VolumePort volumePort;
+    private Y2VolumeController volume;
+
+    static synchronized boolean volumeKey(int delta) {
+        if (active == null) pendingKeys.add(delta);
+        else active.key(delta);
+        return true;
+    }
+
+    static synchronized void refreshVolume() {
+        if (active != null) active.observed();
+    }
+
+    void publishVolume(int value) {
+        postVolumeChangedEvent(value);
+    }
+
     public RockboxPCM()
     {
         super(streamtype, samplerate,  channels, encoding,
@@ -81,8 +101,18 @@ public class RockboxPCM extends AudioTrack
         minpcmvolume = getMinVolume();
         pcmrange = getMaxVolume() - minpcmvolume;
 
-        setupVolumeHandler();
-        postVolume(audiomanager.getStreamVolume(streamtype));
+        if (RockboxFramebuffer.IS_Y2) {
+            synchronized (RockboxPCM.class) {
+                volumePort = new Y2VolumePort(rbservice, audiomanager, this);
+                volume = volumePort.start();
+                active = volume;
+                for (int delta : pendingKeys) volume.key(delta);
+                pendingKeys.clear();
+            }
+        } else {
+            setupVolumeHandler();
+            postVolume(audiomanager.getStreamVolume(streamtype));
+        }
     }
 
     /**
@@ -244,6 +274,7 @@ public class RockboxPCM extends AudioTrack
     @Override
     public void play() throws IllegalStateException
     {
+        if (volume != null) volume.observed();
         super.play();
         /* when stopped or paused the streamer is in a wait() state. need
          * it to wake it up */
@@ -259,13 +290,15 @@ public class RockboxPCM extends AudioTrack
          */
         float old_vol = curpcmvolume; 
         try {
-            setStereoVolume(0, 0);
+            if (volume != null) volume.silence(true);
+            else setStereoVolume(0, 0);
             flush();
             super.stop();
         } catch (IllegalStateException e) {
             throw new IllegalStateException(e);
         } finally {
-            setStereoVolume(old_vol, old_vol);
+            if (volume != null) volume.silence(false);
+            else setStereoVolume(old_vol, old_vol);
         }
 
         Intent widgetUpdate = new Intent("org.rockbox.UpdateState");
@@ -277,6 +310,13 @@ public class RockboxPCM extends AudioTrack
     @Override
     public void release()
     {
+        if (volumePort != null) {
+            synchronized (RockboxPCM.class) {
+                if (active == volume) active = null;
+                volumePort.close();
+                volumePort = null;
+            }
+        }
         super.release();
         /* stop streamer if this AudioTrack is destroyed by whomever */
         streamer.quitAndJoin();
@@ -290,6 +330,10 @@ public class RockboxPCM extends AudioTrack
 
     private void set_volume(int volume)
     {
+        if (this.volume != null) {
+            this.volume.nativeWrite(volume);
+            return;
+        }
         Logger.d("java:set_volume("+volume+")");
         /* Rockbox 'volume' is 0..-990 deci-dB attenuation.
            Android streams have rather low resolution volume control,
@@ -326,6 +370,10 @@ public class RockboxPCM extends AudioTrack
         } else {
             mLeftVol = (1.0f - balance);
             mRightVol = 1.0f;
+        }
+        if (volume != null) {
+            volume.balance(mLeftVol, mRightVol);
+            return;
         }
         setStereoVolume(mLeftVol, mRightVol);
         curleftvol = mLeftVol;

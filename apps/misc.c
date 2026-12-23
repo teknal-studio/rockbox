@@ -24,6 +24,9 @@
 #include <errno.h>
 #include "string-extra.h"
 #include "config.h"
+#ifdef INNIOASIS_Y2
+#include "y2_volume.h"
+#endif
 #include "misc.h"
 #include "system.h"
 #include "lcd.h"
@@ -775,6 +778,11 @@ long default_event_handler_ex(long event, void (*callback)(void *), void *parame
 #if (CONFIG_PLATFORM & PLATFORM_HOSTED) && defined(PLATFORM_HAS_VOLUME_CHANGE)
         case SYS_VOLUME_CHANGED:
         {
+#ifdef INNIOASIS_Y2
+            /* PCM already applied this level. Do not feed it back to Android. */
+            y2_apply(button_get_data(), &global_status.volume,
+                     &global_status.last_volume_change, current_tick);
+#else
             static bool firstvolume = true;
             /* kludge: since this events go to the button_queue,
              * event data is available in the last button data */
@@ -786,11 +794,8 @@ long default_event_handler_ex(long event, void (*callback)(void *), void *parame
                     setvol();
                     firstvolume = false;
                 }
-#ifdef INNIOASIS_Y2
-                else /* the volume keys: skins show the change (%mv) */
-                    global_status.last_volume_change = current_tick;
-#endif
             }
+#endif
             return 0;
         }
 #endif
@@ -1009,6 +1014,11 @@ void adjust_volume(int steps)
 
 void adjust_volume_ex(int steps, enum volume_adjust_mode mode)
 {
+#ifdef INNIOASIS_Y2
+    /* Wheel adjustments must use the same positions as the side keys. */
+    (void)mode;
+    global_status.volume = y2_adjust(global_status.volume, steps);
+#else
     switch (mode)
     {
     case VOLUME_ADJUST_PERCEPTUAL:
@@ -1021,6 +1031,7 @@ void adjust_volume_ex(int steps, enum volume_adjust_mode mode)
         global_status.volume += steps * sound_steps(SOUND_VOLUME);
         break;
     }
+#endif
 
     setvol();
 }
