@@ -33,6 +33,9 @@
 #include "action.h"
 #include "crc32.h"
 #include "sound.h"
+#ifdef INNIOASIS_Y2
+#include "y2_volume.h"
+#endif
 #include "settings.h"
 #ifdef HAVE_COMPOSITE_VIDEO_OUT
 #include "videoout.h"
@@ -908,6 +911,9 @@ void settings_apply(bool read_disk)
     set_codepage(global_settings.default_codepage);
     CHART("<set_codepage");
 
+#ifdef INNIOASIS_Y2
+    pcm_y2_set_limit(y2_limit_position(global_settings.volume_limit));
+#endif
     sound_settings_apply();
 
 #ifdef HAVE_DISK_STORAGE

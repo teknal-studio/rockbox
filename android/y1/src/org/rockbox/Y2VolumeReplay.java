@@ -46,8 +46,8 @@ final class Y2VolumeReplay implements Y2VolumeController.Port {
         String[] item = queue.remove().split(":");
         int value = Integer.parseInt(item[1]);
         if ("wheel".equals(item[0])) {
-            bar = controller.wheel(value, limit);
-        } else if (value == controller.wheel(0, limit)) {
+            bar = controller.wheel(value);
+        } else if (value == controller.wheel(0)) {
             bar = value;
         }
     }
@@ -63,14 +63,15 @@ final class Y2VolumeReplay implements Y2VolumeController.Port {
                 case "restart":
                     controller = new Y2VolumeController(this);
                     controller.start(saved);
+                    if (i != 0 || start.length == 2) controller.setLimit(limit);
                     break;
                 case "wheel": queue.add(args[i]); break;
-                case "limit": limit = value; break;
+                case "limit": limit = value; controller.setLimit(limit); break;
                 case "tick": tick(); break;
                 case "drain":
                     while (!queue.isEmpty()) tick();
                     System.out.println("bar " + Y2Volume.fromTenths(bar * 10)
-                            + " audio " + Y2Volume.fromTenths(controller.wheel(0, limit) * 10));
+                            + " audio " + Y2Volume.fromTenths(controller.wheel(0) * 10));
                     break;
                 case "native": controller.nativeWrite(value); break;
                 case "balance": controller.balance(.25f, 1); break;

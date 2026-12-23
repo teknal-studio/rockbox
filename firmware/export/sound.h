@@ -35,7 +35,8 @@ int sound_default(int setting);
 sound_set_type* sound_get_fn(int setting);
 
 #ifdef INNIOASIS_Y2
-int pcm_y2_volume(int steps, int limit);
+void pcm_y2_set_limit(int position);
+int pcm_y2_volume(int steps);
 void sound_y2_refresh_prescale(void);
 #endif
 void sound_set_volume(int value);

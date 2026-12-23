@@ -19,6 +19,14 @@ static inline int y2_adjust(int volume, int steps)
     return -99 + (99 * n + 10) / 20;
 }
 
+/* Compare encoded levels so every selectable position remains reachable
+ * when the configured ceiling is exactly its rounded native value. */
+static inline int y2_limit_position(int limit)
+{
+    int n = y2_position(limit);
+    return n > 0 && y2_adjust(-99, n) > limit ? n - 1 : n;
+}
+
 static inline int y2_fill(int volume, int interior)
 {
     return (y2_position(volume) * interior + 10) / 20;

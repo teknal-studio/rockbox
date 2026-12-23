@@ -96,20 +96,44 @@ final class Y2VolumeController {
         observed();
     }
 
+    // PCM starts before settings_load. Keep early presses in order until
+    // settings_apply supplies the saved ceiling.
+    private int limit = -1;
+    private final java.util.ArrayDeque<Integer> pending = new java.util.ArrayDeque<Integer>();
+
+    synchronized void setLimit(int position) {
+        limit = position;
+        while (!pending.isEmpty()) key(pending.remove());
+    }
+
+    private void adjust(int steps) {
+        int current = confirmed.position;
+        // Android can independently move above the player ceiling. Up then
+        // does nothing, while Down still moves by the requested amount.
+        if (steps > 0 && current >= limit) return;
+        int next = Y2Volume.step(current, steps);
+        select(steps > 0 ? Math.min(next, limit) : next);
+    }
+
     synchronized void key(int delta) {
+        if (closed) return;
+        if (limit < 0) {
+            pending.add(delta);
+            return;
+        }
         observed();
-        if (!closed) select(Y2Volume.step(confirmed.position, delta));
+        adjust(delta);
     }
 
     // The UI thread consumes the result immediately. Posting another event
     // would put an obsolete absolute level behind already queued notches.
     // A zero delta reads the latest level when handling a queued notification.
-    synchronized int wheel(int steps, int limit) {
+    synchronized int wheel(int steps) {
         if (steps != 0 && !closed) {
             returningVolume = true;
             try {
                 observed();
-                select(Math.min(limit, Y2Volume.step(confirmed.position, steps)));
+                adjust(steps);
             } finally {
                 returningVolume = false;
             }
@@ -119,9 +143,9 @@ final class Y2VolumeController {
 
     synchronized void nativeWrite(int tenths) {
         observed();
-        if (closed) return;
+        if (closed || limit < 0) return;
         int previous = confirmed.position;
-        select(Y2Volume.fromTenths(tenths));
+        select(Math.min(limit, Y2Volume.fromTenths(tenths)));
         // Native sound_set_volume has already stored the requested value.
         // Correct it if rounding or a denied write left the player unchanged.
         int actual = Y2Volume.nativeValue(confirmed.position);

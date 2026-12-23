@@ -274,7 +274,7 @@ void sound_y2_refresh_prescale(void)
     if (!audio_is_initialized)
         return;
 
-    int live = pcm_y2_volume(0, 20);
+    int live = pcm_y2_volume(0);
     int volume = live <= 0 ? sound_value_to_cb(SOUND_VOLUME, live)
                            : sound_prescaler.volume;
     apply_tone_prescale(volume);

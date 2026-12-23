@@ -782,7 +782,7 @@ long default_event_handler_ex(long event, void (*callback)(void *), void *parame
             /* A synchronous wheel step can overtake a queued side key.
              * Only apply notifications that still describe the live level. */
             int event = button_get_data();
-            int current = pcm_y2_volume(0, 20);
+            int current = pcm_y2_volume(0);
             if (current > 0 || event == current || event == current - 1000)
             {
                 sound_y2_refresh_prescale();
@@ -1024,7 +1024,7 @@ void adjust_volume_ex(int steps, enum volume_adjust_mode mode)
 #ifdef INNIOASIS_Y2
     /* Wheel adjustments must use the same positions as the side keys. */
     (void)mode;
-    int level = pcm_y2_volume(steps, y2_position(global_settings.volume_limit));
+    int level = pcm_y2_volume(steps);
     if (level <= 0)
     {
         sound_y2_refresh_prescale();
