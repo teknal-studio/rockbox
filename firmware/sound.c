@@ -234,14 +234,9 @@ static struct
 #define TONE_PRESCALER
 #endif
 
-static void set_prescaled_volume(void)
-{
-#if defined(TONE_PRESCALER) || !defined(AUDIOHW_HAVE_MONO_VOLUME)
-    const int minvol = sound_value_to_cb(SOUND_VOLUME, sound_min(SOUND_VOLUME));
-#endif
-    int volume = sound_prescaler.volume;
-
 #if defined(TONE_PRESCALER)
+static int apply_tone_prescale(int volume)
+{
     int prescale = 0;
 
     /* Note: Having Tone + EQ isn't prohibited */
@@ -267,6 +262,37 @@ static void set_prescaled_volume(void)
         prescale = maxvol - volume;
 
     audiohw_set_prescaler(prescale);
+    return prescale;
+}
+#endif
+
+#ifdef INNIOASIS_Y2
+/* The controller owns the mixer, including before the initial volume event.
+ * Recalculate DSP headroom without replaying a cached volume request. */
+void sound_y2_refresh_prescale(void)
+{
+    if (!audio_is_initialized)
+        return;
+
+    int live = pcm_y2_volume(0, 20);
+    int volume = live <= 0 ? sound_value_to_cb(SOUND_VOLUME, live)
+                           : sound_prescaler.volume;
+    apply_tone_prescale(volume);
+}
+static void set_prescaled_volume(void)
+{
+    sound_y2_refresh_prescale();
+}
+#else
+static void set_prescaled_volume(void)
+{
+#if defined(TONE_PRESCALER) || !defined(AUDIOHW_HAVE_MONO_VOLUME)
+    const int minvol = sound_value_to_cb(SOUND_VOLUME, sound_min(SOUND_VOLUME));
+#endif
+    int volume = sound_prescaler.volume;
+
+#if defined(TONE_PRESCALER)
+    int prescale = apply_tone_prescale(volume);
 
     if (volume <= minvol)
         prescale = 0;  /* Make sure the audio gets muted */
@@ -304,6 +330,8 @@ static void set_prescaled_volume(void)
 #endif /* AUDIOHW_HAVE_LINEOUT */
 }
 
+#endif /* INNIOASIS_Y2 */
+
 void sound_set_volume(int value)
 {
     if (!audio_is_initialized)
@@ -324,6 +352,9 @@ void sound_set_volume(int value)
 #endif
 
     sound_prescaler.volume = sound_value_to_cb(SOUND_VOLUME, value);
+#ifdef INNIOASIS_Y2
+    audiohw_set_volume(sound_prescaler.volume);
+#endif
     set_prescaled_volume();
 }
 

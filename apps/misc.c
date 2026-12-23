@@ -26,7 +26,6 @@
 #include "config.h"
 #ifdef INNIOASIS_Y2
 #include "y2_volume.h"
-extern int pcm_y2_volume(int steps, int limit);
 #endif
 #include "misc.h"
 #include "system.h"
@@ -785,8 +784,11 @@ long default_event_handler_ex(long event, void (*callback)(void *), void *parame
             int event = button_get_data();
             int current = pcm_y2_volume(0, 20);
             if (current > 0 || event == current || event == current - 1000)
+            {
+                sound_y2_refresh_prescale();
                 y2_apply(event, &global_status.volume,
                          &global_status.last_volume_change, current_tick);
+            }
 #else
             static bool firstvolume = true;
             /* kludge: since this events go to the button_queue,
@@ -1025,6 +1027,7 @@ void adjust_volume_ex(int steps, enum volume_adjust_mode mode)
     int level = pcm_y2_volume(steps, y2_position(global_settings.volume_limit));
     if (level <= 0)
     {
+        sound_y2_refresh_prescale();
         if (y2_apply(level, &global_status.volume,
                      &global_status.last_volume_change, current_tick))
             status_save(false);
