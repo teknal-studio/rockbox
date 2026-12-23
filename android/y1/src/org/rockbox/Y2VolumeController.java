@@ -39,7 +39,7 @@ final class Y2VolumeController {
     private Snapshot confirmed;
     private Snapshot beforeMute;
     private float left = 1, right = 1;
-    private boolean silent, closed;
+    private boolean silent, closed, returningVolume;
 
     Y2VolumeController(Port port) {
         this.port = port;
@@ -65,7 +65,7 @@ final class Y2VolumeController {
         // A temporary system mute can mask the backing index as zero.
         // Keep the last audible context across a restart while muted.
         port.save(now.muted && beforeMute != null ? beforeMute : confirmed);
-        if (old == null || old.position != n)
+        if (!returningVolume && (old == null || old.position != n))
             port.publish(Y2Volume.nativeValue(n), old == null);
     }
 
@@ -99,6 +99,22 @@ final class Y2VolumeController {
     synchronized void key(int delta) {
         observed();
         if (!closed) select(Y2Volume.step(confirmed.position, delta));
+    }
+
+    // The UI thread consumes the result immediately. Posting another event
+    // would put an obsolete absolute level behind already queued notches.
+    // A zero delta reads the latest level when handling a queued notification.
+    synchronized int wheel(int steps, int limit) {
+        if (steps != 0 && !closed) {
+            returningVolume = true;
+            try {
+                observed();
+                select(Math.min(limit, Y2Volume.step(confirmed.position, steps)));
+            } finally {
+                returningVolume = false;
+            }
+        }
+        return Y2Volume.nativeValue(confirmed.position);
     }
 
     synchronized void nativeWrite(int tenths) {

@@ -328,6 +328,11 @@ public class RockboxPCM extends AudioTrack
         return super.setStereoVolume(leftVolume, rightVolume);
     }
 
+    private int wheelVolume(int steps, int limit)
+    {
+        return volume == null ? 1 : volume.wheel(steps, limit);
+    }
+
     private void set_volume(int volume)
     {
         if (this.volume != null) {

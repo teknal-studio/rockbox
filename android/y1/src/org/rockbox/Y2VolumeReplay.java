@@ -1,9 +1,13 @@
 package org.rockbox;
 
+import java.util.ArrayDeque;
 import org.rockbox.Y2VolumeController.Snapshot;
 
 /** Scripted mixer for host tests. Echoes carry no trustworthy state. */
 final class Y2VolumeReplay implements Y2VolumeController.Port {
+    // Wheel commands and delayed volume notifications share one FIFO.
+    private final ArrayDeque<String> queue = new ArrayDeque<String>();
+    private int bar, limit = 20;
     private int index, max;
     private String route = "speaker";
     private boolean muted, reject, switching;
@@ -30,11 +34,22 @@ final class Y2VolumeReplay implements Y2VolumeController.Port {
     }
 
     public void publish(int value, boolean initial) {
+        queue.add("level:" + value);
         System.out.println((initial ? "initial " : "level ") + Y2Volume.fromTenths(value * 10));
     }
 
     public void save(Snapshot state) {
         saved = state;
+    }
+
+    private void tick() {
+        String[] item = queue.remove().split(":");
+        int value = Integer.parseInt(item[1]);
+        if ("wheel".equals(item[0])) {
+            bar = controller.wheel(value, limit);
+        } else if (value == controller.wheel(0, limit)) {
+            bar = value;
+        }
     }
 
     private void run(String[] args) {
@@ -48,6 +63,14 @@ final class Y2VolumeReplay implements Y2VolumeController.Port {
                 case "restart":
                     controller = new Y2VolumeController(this);
                     controller.start(saved);
+                    break;
+                case "wheel": queue.add(args[i]); break;
+                case "limit": limit = value; break;
+                case "tick": tick(); break;
+                case "drain":
+                    while (!queue.isEmpty()) tick();
+                    System.out.println("bar " + Y2Volume.fromTenths(bar * 10)
+                            + " audio " + Y2Volume.fromTenths(controller.wheel(0, limit) * 10));
                     break;
                 case "native": controller.nativeWrite(value); break;
                 case "balance": controller.balance(.25f, 1); break;

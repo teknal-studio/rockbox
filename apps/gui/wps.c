@@ -880,7 +880,9 @@ long gui_wps_show(void)
                 else
                     adjust_volume(-1);
 
+#ifndef INNIOASIS_Y2
                 setvol();
+#endif
                 FOR_NB_SCREENS(i)
                 {
                     skin_update(WPS, i, SKIN_REFRESH_NON_STATIC);

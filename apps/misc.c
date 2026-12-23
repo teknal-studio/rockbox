@@ -26,6 +26,7 @@
 #include "config.h"
 #ifdef INNIOASIS_Y2
 #include "y2_volume.h"
+extern int pcm_y2_volume(int steps, int limit);
 #endif
 #include "misc.h"
 #include "system.h"
@@ -779,9 +780,13 @@ long default_event_handler_ex(long event, void (*callback)(void *), void *parame
         case SYS_VOLUME_CHANGED:
         {
 #ifdef INNIOASIS_Y2
-            /* PCM already applied this level. Do not feed it back to Android. */
-            y2_apply(button_get_data(), &global_status.volume,
-                     &global_status.last_volume_change, current_tick);
+            /* A synchronous wheel step can overtake a queued side key.
+             * Only apply notifications that still describe the live level. */
+            int event = button_get_data();
+            int current = pcm_y2_volume(0, 20);
+            if (current > 0 || event == current || event == current - 1000)
+                y2_apply(event, &global_status.volume,
+                         &global_status.last_volume_change, current_tick);
 #else
             static bool firstvolume = true;
             /* kludge: since this events go to the button_queue,
@@ -1017,6 +1022,15 @@ void adjust_volume_ex(int steps, enum volume_adjust_mode mode)
 #ifdef INNIOASIS_Y2
     /* Wheel adjustments must use the same positions as the side keys. */
     (void)mode;
+    int level = pcm_y2_volume(steps, y2_position(global_settings.volume_limit));
+    if (level <= 0)
+    {
+        if (y2_apply(level, &global_status.volume,
+                     &global_status.last_volume_change, current_tick))
+            status_save(false);
+        return;
+    }
+    /* Android did not instantiate the Y2 controller. */
     global_status.volume = y2_adjust(global_status.volume, steps);
 #else
     switch (mode)
