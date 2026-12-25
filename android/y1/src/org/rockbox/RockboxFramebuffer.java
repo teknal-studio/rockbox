@@ -26,7 +26,6 @@ import java.nio.ByteBuffer;
 import org.rockbox.RockboxService;
 import org.rockbox.Helper.Connectivity;
 import android.content.Context;
-import android.media.AudioManager;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Rect;
@@ -127,6 +126,7 @@ public class RockboxFramebuffer extends SurfaceView
     public RockboxFramebuffer(Context c)
     {
         super(c);
+        if (IS_Y2) RockboxPCM.refreshVolume();
         metrics = c.getResources().getDisplayMetrics();
         view_config = ViewConfiguration.get(c);
         getHolder().addCallback(this);
@@ -220,20 +220,11 @@ public class RockboxFramebuffer extends SurfaceView
         final int keyCode = translateKey(rawKeyCode);
         long currentTime = System.currentTimeMillis();
 
-        /* Y2: change the music volume without Android's volume pop-up; the
-         * theme's volume bar shows it (Rockbox follows the change through
-         * VOLUME_CHANGED_ACTION, see RockboxPCM). Held, it keeps stepping. */
+        /* Each delivered down, including repeats, precedes wheel filtering. */
         if (IS_Y2 && (keyCode == KeyEvent.KEYCODE_VOLUME_UP
-                      || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
-            AudioManager am = (AudioManager)
-                    getContext().getSystemService(Context.AUDIO_SERVICE);
-            am.adjustStreamVolume(AudioManager.STREAM_MUSIC,
-                    keyCode == KeyEvent.KEYCODE_VOLUME_UP
-                        ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER,
-                    0 /* no FLAG_SHOW_UI */);
-            return true;
-        }
-        
+                      || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN))
+            return RockboxPCM.volumeKey(keyCode == KeyEvent.KEYCODE_VOLUME_UP ? 1 : -1);
+
         /* Y2: Back goes to the hold switch, which hands Rockbox each
          * whole press on release (Y2Hold); Android's repeats add nothing */
         if (IS_Y2 && keyCode == BACK_KEYCODE) {

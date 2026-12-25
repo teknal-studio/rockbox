@@ -24,6 +24,9 @@
 #include <errno.h>
 #include "string-extra.h"
 #include "config.h"
+#ifdef INNIOASIS_Y2
+#include "y2_volume.h"
+#endif
 #include "misc.h"
 #include "system.h"
 #include "lcd.h"
@@ -775,6 +778,18 @@ long default_event_handler_ex(long event, void (*callback)(void *), void *parame
 #if (CONFIG_PLATFORM & PLATFORM_HOSTED) && defined(PLATFORM_HAS_VOLUME_CHANGE)
         case SYS_VOLUME_CHANGED:
         {
+#ifdef INNIOASIS_Y2
+            /* A synchronous wheel step can overtake a queued side key.
+             * Only apply notifications that still describe the live level. */
+            int event = button_get_data();
+            int current = pcm_y2_volume(0);
+            if (current > 0 || event == current || event == current - 1000)
+            {
+                sound_y2_refresh_prescale();
+                y2_apply(event, &global_status.volume,
+                         &global_status.last_volume_change, current_tick);
+            }
+#else
             static bool firstvolume = true;
             /* kludge: since this events go to the button_queue,
              * event data is available in the last button data */
@@ -786,11 +801,8 @@ long default_event_handler_ex(long event, void (*callback)(void *), void *parame
                     setvol();
                     firstvolume = false;
                 }
-#ifdef INNIOASIS_Y2
-                else /* the volume keys: skins show the change (%mv) */
-                    global_status.last_volume_change = current_tick;
-#endif
             }
+#endif
             return 0;
         }
 #endif
@@ -1009,6 +1021,21 @@ void adjust_volume(int steps)
 
 void adjust_volume_ex(int steps, enum volume_adjust_mode mode)
 {
+#ifdef INNIOASIS_Y2
+    /* Wheel adjustments must use the same positions as the side keys. */
+    (void)mode;
+    int level = pcm_y2_volume(steps);
+    if (level <= 0)
+    {
+        sound_y2_refresh_prescale();
+        if (y2_apply(level, &global_status.volume,
+                     &global_status.last_volume_change, current_tick))
+            status_save(false);
+        return;
+    }
+    /* Android did not instantiate the Y2 controller. */
+    global_status.volume = y2_adjust(global_status.volume, steps);
+#else
     switch (mode)
     {
     case VOLUME_ADJUST_PERCEPTUAL:
@@ -1021,6 +1048,7 @@ void adjust_volume_ex(int steps, enum volume_adjust_mode mode)
         global_status.volume += steps * sound_steps(SOUND_VOLUME);
         break;
     }
+#endif
 
     setvol();
 }

@@ -23,6 +23,9 @@
 #include <limits.h>
 #include "config.h"
 #include "sound.h"
+#ifdef INNIOASIS_Y2
+#include "y2_volume.h"
+#endif
 #include "lang.h"
 #include "action.h"
 #include "settings.h"
@@ -78,6 +81,9 @@ static int volume_limit_callback(int action,
             option_screen(&setting, NULL, false, ID2P(LANG_VOLUME_LIMIT));
             /* Fallthrough */
         case ACTION_EXIT_MENUITEM: /* on exit */
+#ifdef INNIOASIS_Y2
+            pcm_y2_set_limit(y2_limit_position(global_settings.volume_limit));
+#endif
             setvol();
             break;
     }

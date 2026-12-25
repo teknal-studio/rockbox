@@ -43,6 +43,9 @@ static pthread_mutex_t audio_lock_mutex = PTHREAD_MUTEX_INITIALIZER;
 static jmethodID play_pause_method;
 static jmethodID stop_method;
 static jmethodID set_volume_method;
+#ifdef INNIOASIS_Y2
+static jmethodID wheel_volume_method, volume_limit_method;
+#endif
 #ifdef INNIOASIS_Y1
 static jmethodID set_balance_method;
 #endif
@@ -195,6 +198,10 @@ static void sink_dma_init(void)
     RockboxPCM_instance = e->NewObject(env_ptr, RockboxPCM_class, constructor);
     /* cache needed methods */
     play_pause_method = e->GetMethodID(env_ptr, RockboxPCM_class, "play_pause", "(Z)V");
+#ifdef INNIOASIS_Y2
+    wheel_volume_method = e->GetMethodID(env_ptr, RockboxPCM_class, "wheelVolume", "(I)I");
+    volume_limit_method = e->GetMethodID(env_ptr, RockboxPCM_class, "setVolumeLimit", "(I)V");
+#endif
     set_volume_method = e->GetMethodID(env_ptr, RockboxPCM_class, "set_volume", "(I)V");
 #ifdef INNIOASIS_Y1
     set_balance_method = e->GetMethodID(env_ptr, RockboxPCM_class, "set_balance", "(I)V");
@@ -206,6 +213,22 @@ static void sink_dma_init(void)
 static void sink_dma_postinit(void)
 {
 }
+
+#ifdef INNIOASIS_Y2
+void pcm_y2_set_limit(int position)
+{
+    if (RockboxPCM_instance)
+        (*env_ptr)->CallVoidMethod(env_ptr, RockboxPCM_instance,
+                                   volume_limit_method, position);
+}
+
+int pcm_y2_volume(int steps)
+{
+    if (!RockboxPCM_instance) return 1; /* outside the native volume range */
+    return (*env_ptr)->CallIntMethod(env_ptr, RockboxPCM_instance,
+                                    wheel_volume_method, steps);
+}
+#endif
 
 void pcm_set_mixer_volume(int volume)
 {
