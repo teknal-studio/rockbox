@@ -39,12 +39,20 @@
 #include "viewport.h"
 #include "appevents.h"
 #include "statusbar-skinned.h"
+#ifdef INNIOASIS_Y2
+#include "root_menu.h"
+#include "y2_version_label.h"
+#endif
 
 /* The minimum number of pending button events in queue before starting
  * to limit list drawing interval.
  */
 #define FRAMEDROP_TRIGGER 6
 
+#ifdef INNIOASIS_Y2
+static int version_height;
+void y2_draw_version(struct screen *display, const struct viewport *content, int height);
+#endif
 void list_draw(struct screen *display, struct gui_synclist *list);
 
 static long last_dirty_tick;
@@ -80,6 +88,23 @@ static void list_init_viewports(struct gui_synclist *list)
             gui_synclist_set_viewport_defaults(list->parent[i], i);
         }
     }
+#ifdef INNIOASIS_Y2
+    /* Reserve a row below the status bar before either list renderer
+     * calculates its page size. Defaults restore it for other menus. */
+    if (parent_used && list->data == &root_menu_)
+    {
+        struct viewport *vp = list->parent[SCREEN_MAIN];
+        version_height = y2_label_height(vp->height, font_get(vp->font)->height);
+        vp->y += version_height;
+        vp->height -= version_height;
+        if (skinlist_get_line_count(SCREEN_MAIN, list) == 0)
+        {
+            vp->y -= version_height;
+            vp->height += version_height;
+            version_height = 0;
+        }
+    }
+#endif
     list->dirty_tick = last_dirty_tick;
 }
 
@@ -174,12 +199,12 @@ void gui_synclist_init(struct gui_synclist * gui_list,
         else
             gui_list->parent[i] = &parent[i];
     }
+    gui_list->selected_size = selected_size;
+    gui_list->data = data;
     list_init_viewports(gui_list);
     FOR_NB_SCREENS(i)
         list_init_item_height(gui_list, i);
-    gui_list->data = data;
     gui_list->scroll_all = scroll_all;
-    gui_list->selected_size = selected_size;
     if (selected_size != 1)
         FOR_NB_SCREENS(i)
             skinlist_set_cfg(i, NULL);
@@ -235,6 +260,11 @@ void gui_synclist_draw(struct gui_synclist *gui_list)
     }
     FOR_NB_SCREENS(i)
     {
+#ifdef INNIOASIS_Y2
+        if (i == SCREEN_MAIN && version_height && gui_list->data == &root_menu_ &&
+            gui_list->parent[i] == &parent[i])
+            y2_draw_version(&screens[i], gui_list->parent[i], version_height);
+#endif
         if (!skinlist_draw(&screens[i], gui_list))
             list_draw(&screens[i], gui_list);
         skin_mark_dirty(i);

@@ -59,6 +59,32 @@ enum {
 /* these are static to make scrolling work */
 static struct viewport list_text[NB_SCREENS], title_text[NB_SCREENS];
 
+#ifdef INNIOASIS_Y2
+#include "y2_firmware_version.h"
+#include "y2_version_label.h"
+
+static struct viewport version_vp;
+
+void y2_draw_version(struct screen *display, const struct viewport *content, int height)
+{
+    const char *label = y2_version_label(Y2_FIRMWARE_VERSION);
+    display->scroll_stop_viewport(&version_vp);
+    version_vp = *content;
+    version_vp.height = height;
+    version_vp.y -= version_vp.height;
+
+    struct viewport *last = display->set_viewport(&version_vp);
+    display->clear_viewport();
+    int width;
+    display->getstringsize(label, &width, NULL);
+    if (width > version_vp.width)
+        display->puts_scroll(0, 0, label);
+    else
+        display->putsxy(y2_label_x(version_vp.width, width), 0, label);
+    display->set_viewport(last);
+}
+#endif
+
 /* list-private helpers from the generic list.c (move to header?) */
 int gui_list_get_item_offset(struct gui_synclist * gui_list, int item_width,
                              int text_pos, struct screen * display,
@@ -70,6 +96,9 @@ void gui_synclist_scroll_stop(struct gui_synclist *lists)
 {
     FOR_NB_SCREENS(i)
     {
+#ifdef INNIOASIS_Y2
+        screens[i].scroll_stop_viewport(&version_vp);
+#endif
         screens[i].scroll_stop_viewport(&list_text[i]);
         screens[i].scroll_stop_viewport(&title_text[i]);
         screens[i].scroll_stop_viewport(lists->parent[i]);
