@@ -70,6 +70,8 @@ void y2_draw_version(struct screen *display, const struct viewport *content, int
     const char *label = y2_version_label(Y2_FIRMWARE_VERSION);
     display->scroll_stop_viewport(&version_vp);
     version_vp = *content;
+    /* The label uses an absolute x position, even in right-to-left menus. */
+    version_vp.flags &= ~VP_FLAG_ALIGNMENT_MASK;
     version_vp.height = height;
     version_vp.y -= version_vp.height;
 
