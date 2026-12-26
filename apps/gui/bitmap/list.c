@@ -60,30 +60,41 @@ enum {
 static struct viewport list_text[NB_SCREENS], title_text[NB_SCREENS];
 
 #ifdef INNIOASIS_Y2
+#include "root_menu.h"
 #include "y2_firmware_version.h"
 #include "y2_version_label.h"
 
 static struct viewport version_vp;
 
-void y2_draw_version(struct screen *display, const struct viewport *content, int height)
+/* Split just the title row. Each side can scroll without painting over the other. */
+static void y2_draw_version(struct list_putlineinfo_t *title)
 {
+    struct screen *display = title->display;
+    struct viewport *vp = title->vp;
     const char *label = y2_version_label(Y2_FIRMWARE_VERSION);
-    display->scroll_stop_viewport(&version_vp);
-    version_vp = *content;
-    /* The label uses an absolute x position, even in right-to-left menus. */
-    version_vp.flags &= ~VP_FLAG_ALIGNMENT_MASK;
-    version_vp.height = height;
-    version_vp.y -= version_vp.height;
+    int gap = display->getstringsize(" ", NULL, NULL);
+    int room = vp->width - gap - (title->have_icons ? title->icon_width : 0);
+    if (room < 2)
+        return;
 
-    struct viewport *last = display->set_viewport(&version_vp);
-    display->clear_viewport();
-    int width;
-    display->getstringsize(label, &width, NULL);
-    if (width > version_vp.width)
-        display->puts_scroll(0, 0, label);
-    else
-        display->putsxy(y2_label_x(version_vp.width, width), 0, label);
-    display->set_viewport(last);
+    int name_width = display->getstringsize(title->dsp_text, NULL, NULL);
+    int label_width = display->getstringsize(label, NULL, NULL);
+    /* Keep short names intact. Split evenly if both strings are long. */
+    int right = MIN(label_width, MAX(room - name_width, room / 2));
+
+    /* Only the title copy has fixed left/right placement, even in RTL menus. */
+    vp->flags &= ~VP_FLAG_ALIGNMENT_MASK;
+    version_vp = *vp;
+    vp->width -= right + gap;
+    version_vp.x += vp->width;
+    version_vp.width = right + gap;
+
+    struct line_desc line = *title->linedes;
+    line.scroll = label_width > right;
+    title->linedes->scroll = name_width > room - right;
+    display->set_viewport(&version_vp);
+    display->put_line(0, 0, &line, "$*s$t", gap, label);
+    display->set_viewport(vp);
 }
 #endif
 
@@ -179,6 +190,9 @@ static bool draw_title(struct screen *display,
     struct viewport *title_text_vp = &title_text[screen];
     struct line_desc linedes = LINE_DESC_DEFINIT;
 
+#ifdef INNIOASIS_Y2
+    display->scroll_stop_viewport(&version_vp);
+#endif
     if (sb_set_title_text(list->title, list->title_icon, screen))
         return false; /* the sbs is handling the title */
     display->scroll_stop_viewport(title_text_vp);
@@ -219,6 +233,10 @@ static bool draw_title(struct screen *display,
         .is_selected = false, .is_title = true, .show_cursor = false,
         .have_icons = have_icons
     };
+#ifdef INNIOASIS_Y2
+    if (screen == SCREEN_MAIN && list->data == &root_menu_)
+        y2_draw_version(&list_info);
+#endif
     callback_draw_item(&list_info);
 
     return true;
