@@ -20,6 +20,10 @@
  *
  ****************************************************************************/
 #include "config.h"
+#ifdef INNIOASIS_Y2
+#include <limits.h>
+#include <pthread.h>
+#endif
 #include "system.h"
 #include "version.h"
 #include "kernel.h"
@@ -142,6 +146,60 @@ static enum play_status
     PLAY_PLAYING = AUDIO_STATUS_PLAY,
     PLAY_PAUSED  = AUDIO_STATUS_PLAY | AUDIO_STATUS_PAUSE,
 } play_status = PLAY_STOPPED;
+
+#ifdef INNIOASIS_Y2
+/* The Android receiver and PCM writer aren't Rockbox threads. Serialize
+ * requests with playback transitions, never with a blocking PCM write. */
+static pthread_mutex_t wired_lock = PTHREAD_MUTEX_INITIALIZER;
+static int wired_pause_id;
+
+int audio_y2_request_wired_pause(void)
+{
+    static int sequence;
+    pthread_mutex_lock(&wired_lock);
+    if (!wired_pause_id && play_status == PLAY_PLAYING && audio_is_initialized)
+    {
+        sequence = sequence == INT_MAX ? 1 : sequence + 1;
+        wired_pause_id = sequence;
+        audio_queue_post(Q_AUDIO_Y2_UNPLUG, wired_pause_id);
+    }
+    int id = wired_pause_id;
+    pthread_mutex_unlock(&wired_lock);
+    return id;
+}
+
+int audio_y2_wired_pause_id(void)
+{
+    pthread_mutex_lock(&wired_lock);
+    int id = wired_pause_id;
+    pthread_mutex_unlock(&wired_lock);
+    return id;
+}
+
+bool audio_y2_wired_playback_resumed(void)
+{
+    /* Stop invalidates a queued request but must not unmute buffered samples.
+     * Inspect the request and playback state together on the PCM thread. */
+    pthread_mutex_lock(&wired_lock);
+    bool resumed = !wired_pause_id && play_status == PLAY_PLAYING;
+    pthread_mutex_unlock(&wired_lock);
+    return resumed;
+}
+#endif
+
+static void set_play_status(enum play_status status)
+{
+#ifdef INNIOASIS_Y2
+    pthread_mutex_lock(&wired_lock);
+    if (status != PLAY_PAUSED)
+        wired_pause_id = 0;
+#endif
+    play_status = status;
+#ifdef INNIOASIS_Y2
+    pthread_mutex_unlock(&wired_lock);
+#endif
+    iap_on_play_status(status);
+}
 
 /* Sizeable things that only need exist during playback and not when stopped */
 static struct audio_scratch_memory
@@ -2755,8 +2813,7 @@ static void audio_finalise_track_change(void)
          * so we need to recalculate it. */
         if (pause_on_track_change || single_mode_do_pause(info.id3_hid))
         {
-            play_status = PLAY_PAUSED;
-            iap_on_play_status(play_status);
+            set_play_status(PLAY_PAUSED);
             pcmbuf_pause(true);
             pause_on_track_change = false;
         }
@@ -3095,8 +3152,7 @@ static void audio_start_playback(const struct audio_resume_info *resume_info,
         pcmbuf_fade(false, true);
 
         /* Update our state */
-        play_status = PLAY_PLAYING;
-        iap_on_play_status(play_status);
+        set_play_status(PLAY_PLAYING);
     }
 
     /* Codec's position should be available as soon as it knows it */
@@ -3183,8 +3239,7 @@ static void audio_stop_playback(void)
 
     /* Update our state */
     ff_rw_mode = false;
-    play_status = PLAY_STOPPED;
-    iap_on_play_status(play_status);
+    set_play_status(PLAY_STOPPED);
 
     wipe_track_metadata(true);
 #ifdef HAVE_ALBUMART
@@ -3198,23 +3253,20 @@ static void audio_stop_playback(void)
 
 /* Pause the playback of the current track
    (Q_AUDIO_PAUSE) */
-static void audio_on_pause(bool pause)
+static void audio_on_pause(bool pause, bool do_fade)
 {
     logf("%s(%s)", __func__, pause ? "true" : "false");
 
     if (play_status == PLAY_STOPPED || pause == (play_status == PLAY_PAUSED))
         return;
 
-    play_status = pause ? PLAY_PAUSED : PLAY_PLAYING;
-    iap_on_play_status(play_status);
+    set_play_status(pause ? PLAY_PAUSED : PLAY_PLAYING);
 
     if (!pause && codec_skip_pending)
     {
         /* Actually do the skip that is due - resets the status flag */
         audio_on_codec_complete(codec_skip_status);
     }
-
-    bool do_fade = global_settings.fade_on_stop;
 
     pcmbuf_fade(do_fade, !pause);
 
@@ -3614,8 +3666,15 @@ void audio_playback_handler(struct queue_event *ev)
 
         case Q_AUDIO_PAUSE:
             LOGFQUEUE("playback < Q_AUDIO_PAUSE");
-            audio_on_pause(ev->data);
+            audio_on_pause(ev->data, global_settings.fade_on_stop);
             break;
+
+#ifdef INNIOASIS_Y2
+        case Q_AUDIO_Y2_UNPLUG:
+            if (play_status == PLAY_PLAYING && ev->data == audio_y2_wired_pause_id())
+                audio_on_pause(true, false);
+            break;
+#endif
 
         case Q_AUDIO_SKIP:
             LOGFQUEUE("playback < Q_AUDIO_SKIP");

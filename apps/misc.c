@@ -592,6 +592,14 @@ static void hp_unplug_change(bool inserted)
 {
     static bool headphone_caused_pause = true;
 
+#ifdef INNIOASIS_Y2
+    /* A Bluetooth reconnect cannot authorize resuming a wired pause. */
+    if (audio_y2_wired_pause_id())
+    {
+        headphone_caused_pause = false;
+        return;
+    }
+#endif
     if (global_settings.unplug_mode)
     {
         int audio_stat = audio_status();
@@ -720,6 +728,10 @@ long default_event_handler_ex(long event, void (*callback)(void *), void *parame
             return SYS_CHARGER_DISCONNECTED;
 
         case SYS_CAR_ADAPTER_RESUME:
+#ifdef INNIOASIS_Y2
+            if (audio_y2_wired_pause_id())
+                return SYS_CAR_ADAPTER_RESUME;
+#endif
             unpause_action(true);
             return SYS_CAR_ADAPTER_RESUME;
 #endif
@@ -811,6 +823,12 @@ long default_event_handler_ex(long event, void (*callback)(void *), void *parame
         case BUTTON_MULTIMEDIA_PLAYPAUSE:
         {
             int status = audio_status();
+#ifdef INNIOASIS_Y2
+            /* A quick Play queues behind the unplug even before the audio
+             * thread has had a chance to publish the paused state. */
+            if (audio_y2_wired_pause_id())
+                status |= AUDIO_STATUS_PAUSE;
+#endif
             if (status & AUDIO_STATUS_PLAY)
             {
                 if (status & AUDIO_STATUS_PAUSE)

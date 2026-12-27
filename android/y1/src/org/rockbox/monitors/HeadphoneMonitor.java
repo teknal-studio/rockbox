@@ -28,6 +28,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.media.AudioManager;
 import android.util.Log;
+import org.rockbox.RockboxFramebuffer;
 
 public class HeadphoneMonitor extends BroadcastReceiver
 {
@@ -36,16 +37,19 @@ public class HeadphoneMonitor extends BroadcastReceiver
 
     public HeadphoneMonitor(Context c)
     {
-        if (isBluetoothA2dpConnected())
-        {
-            postHpStateChanged(1);
-        }
-
         AudioManager audioManager =
             (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
-        if (audioManager != null && audioManager.isWiredHeadsetOn())
+        if (RockboxFramebuffer.IS_Y2)
         {
-            postHpStateChanged(1);
+            postHpStateChanged(audioManager != null && audioManager.isBluetoothA2dpOn() ? 1 : 0);
+            postWiredStateChanged(audioManager != null && audioManager.isWiredHeadsetOn());
+        }
+        else
+        {
+            if (isBluetoothA2dpConnected())
+                postHpStateChanged(1);
+            if (audioManager != null && audioManager.isWiredHeadsetOn())
+                postHpStateChanged(1);
         }
 
         IntentFilter hpFilter = new IntentFilter(Intent.ACTION_HEADSET_PLUG);
@@ -59,6 +63,13 @@ public class HeadphoneMonitor extends BroadcastReceiver
     public void onReceive(Context arg0, Intent intent)
     {
         int state = intent.getIntExtra("state", -1);
+        if (RockboxFramebuffer.IS_Y2)
+        {
+            // Only update presence here. Y2VolumePort handles wired playback.
+            if (state == 0 || state == 1)
+                postWiredStateChanged(state == 1);
+            return;
+        }
         /* hp_state is sometimes -1 here even if BT was connected on startup, catch this */
         if (hp_state == -1 && isBluetoothA2dpConnected())
             hp_state = 1;
@@ -90,6 +101,7 @@ public class HeadphoneMonitor extends BroadcastReceiver
     }
 
     private synchronized native void postHpStateChanged(int state);
+    private native void postWiredStateChanged(boolean inserted);
 
     private boolean isBluetoothA2dpConnected()
     {

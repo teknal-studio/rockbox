@@ -88,7 +88,6 @@ public class RockboxPCM extends AudioTrack
                 chunkSize, AudioTrack.MODE_STREAM);
 
         streamer = new Streamer(chunkSize);
-        streamer.start();
         raw_data = new byte[chunkSize]; /* in shorts */
         Arrays.fill(raw_data, (byte) 0);
 
@@ -113,6 +112,7 @@ public class RockboxPCM extends AudioTrack
             setupVolumeHandler();
             postVolume(audiomanager.getStreamVolume(streamtype));
         }
+        streamer.start();
     }
 
     /**
@@ -143,6 +143,13 @@ public class RockboxPCM extends AudioTrack
                 switch(getPlayState())
                 {
                     case PLAYSTATE_PLAYING:
+                        // AudioTrack may keep running through a mixer pause.
+                        // Only a matching release from playback can lift the mute.
+                        if (volume != null) {
+                            int id = volume.wiredPauseId();
+                            if (id != 0 && wiredPlaybackResumed())
+                                volume.releaseWiredPause(id);
+                        }
                         nativeWrite(buffer, buffer.length);
                         break;
                     case PLAYSTATE_PAUSED:
@@ -189,6 +196,8 @@ public class RockboxPCM extends AudioTrack
     }
 
     private native void postVolumeChangedEvent(int volume);
+    native int requestWiredPause();
+    private native boolean wiredPlaybackResumed();
 
     private void postVolume(int volume)
     {

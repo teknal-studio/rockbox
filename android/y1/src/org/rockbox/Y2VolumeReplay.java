@@ -7,10 +7,13 @@ import org.rockbox.Y2VolumeController.Snapshot;
 final class Y2VolumeReplay implements Y2VolumeController.Port {
     // Wheel commands and delayed volume notifications share one FIFO.
     private final ArrayDeque<String> queue = new ArrayDeque<String>();
+    private final ArrayDeque<Runnable> checks = new ArrayDeque<Runnable>();
     private int bar, limit = 20;
     private int index, max;
     private String route = "speaker";
     private boolean muted, reject, switching;
+    private boolean inactive;
+    private int physical, pauseId, protectedId;
     private float left, right;
     private Snapshot saved;
     private Y2VolumeController controller;
@@ -31,6 +34,24 @@ final class Y2VolumeReplay implements Y2VolumeController.Port {
     public void stereo(float l, float r) {
         left = l;
         right = r;
+    }
+
+    public int jackState() {
+        if (left != 0 || right != 0) throw new AssertionError("jack read before silence");
+        return physical;
+    }
+
+    public void scheduleRouteCheck(Runnable check) {
+        checks.add(check);
+    }
+
+    public int requestWiredPause() {
+        if (left != 0 || right != 0) throw new AssertionError("pause before silence");
+        if (inactive) return 0;
+        if (protectedId != 0) return protectedId;
+        protectedId = ++pauseId;
+        System.out.println("pause " + protectedId);
+        return protectedId;
     }
 
     public void publish(int value, boolean initial) {
@@ -89,6 +110,26 @@ final class Y2VolumeReplay implements Y2VolumeController.Port {
                 case "max": max = value; controller.observed(); break;
                 case "external": index = value; controller.observed(); break;
                 case "route": route = "wired"; index = value; controller.routeChanged(); break;
+                case "jack":
+                case "sticky":
+                    if (value == 0 || value == 1) {
+                        physical = value;
+                        route = value == 1 ? "wired" : "speaker";
+                    }
+                    controller.headset(value, "sticky".equals(event[0]));
+                    controller.observed();
+                    break;
+                case "physical": physical = value; break;
+                case "recheck": checks.remove().run(); break;
+                case "noisy": controller.becomingNoisy(); controller.observed(); break;
+                case "bluetooth": route = "a2dp"; controller.observed(); break;
+                case "speaker": route = "speaker"; index = value; controller.observed(); break;
+                case "inactive": inactive = true; break;
+                case "pressed": protectedId = 0; break;
+                case "play":
+                    if (value == protectedId) protectedId = 0;
+                    controller.releaseWiredPause(value);
+                    break;
                 case "gain": System.out.println("gain " + left + " " + right); break;
                 default: throw new IllegalArgumentException(args[i]);
             }

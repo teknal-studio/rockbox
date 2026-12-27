@@ -137,10 +137,17 @@ static void check_audio_peripheral_state(void)
     static struct timeout hp_detect_timeout; /* Debouncer for headphone plug/unplug */
     static bool phones_present = false;
 
-    if (headphones_inserted() != phones_present)
+#ifdef INNIOASIS_Y2
+    /* Wired edges are handled at the PCM output. Delayed duplicates here
+     * could pause a manual restart or resume on reinsertion. */
+    bool present = y2_bluetooth_connected();
+#else
+    bool present = headphones_inserted();
+#endif
+    if (present != phones_present)
     {
         /* Use the autoresetting oneshot to debounce the detection signal */
-        phones_present = !phones_present;
+        phones_present = present;
         timeout_register(&hp_detect_timeout, hp_detect_callback,
                          HZ/2, phones_present);
     }

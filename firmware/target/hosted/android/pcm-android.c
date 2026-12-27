@@ -30,6 +30,9 @@
 #include "pcm_sampr.h"
 #include "pcm_sink.h"
 #include "audiohw.h"
+#ifdef INNIOASIS_Y2
+#include "audio.h"
+#endif
 
 extern JNIEnv *env_ptr;
 
@@ -215,6 +218,20 @@ static void sink_dma_postinit(void)
 }
 
 #ifdef INNIOASIS_Y2
+JNIEXPORT jint JNICALL
+Java_org_rockbox_RockboxPCM_requestWiredPause(JNIEnv *env, jobject this)
+{
+    (void)env; (void)this;
+    return audio_y2_request_wired_pause();
+}
+
+JNIEXPORT jboolean JNICALL
+Java_org_rockbox_RockboxPCM_wiredPlaybackResumed(JNIEnv *env, jobject this)
+{
+    (void)env; (void)this;
+    return audio_y2_wired_playback_resumed();
+}
+
 void pcm_y2_set_limit(int position)
 {
     if (RockboxPCM_instance)
