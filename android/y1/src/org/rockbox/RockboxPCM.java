@@ -144,7 +144,7 @@ public class RockboxPCM extends AudioTrack
                 {
                     case PLAYSTATE_PLAYING:
                         // AudioTrack may keep running through a mixer pause.
-                        // Only a matching release from playback can lift the mute.
+                        // The mixer handles a new non-track source inside nativeWrite.
                         if (volume != null) {
                             int id = volume.wiredPauseId();
                             if (id != 0 && wiredPlaybackResumed())
@@ -198,6 +198,19 @@ public class RockboxPCM extends AudioTrack
     private native void postVolumeChangedEvent(int volume);
     native int requestWiredPause();
     private native boolean wiredPlaybackResumed();
+
+    // Called on the streamer between writes, after the mixer has discarded
+    // its old frames. Flush AudioTrack while still muted. Use the base class
+    // directly so this cannot trigger a Rockbox play command or route refresh.
+    private void startNonTrack(int id) {
+        synchronized (volume) {
+            if (id == 0 || id != volume.wiredPauseId()) return;
+            super.pause();
+            super.flush();
+            super.play();
+            volume.releaseWiredPause(id);
+        }
+    }
 
     private void postVolume(int volume)
     {

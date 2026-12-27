@@ -152,6 +152,9 @@ static enum play_status
  * requests with playback transitions, never with a blocking PCM write. */
 static pthread_mutex_t wired_lock = PTHREAD_MUTEX_INITIALIZER;
 static int wired_pause_id;
+/* The shared output can be reclaimed by voice or a plugin without
+ * authorizing the paused music track to resume. */
+static int wired_output_id;
 
 int audio_y2_request_wired_pause(void)
 {
@@ -161,9 +164,10 @@ int audio_y2_request_wired_pause(void)
     {
         sequence = sequence == INT_MAX ? 1 : sequence + 1;
         wired_pause_id = sequence;
+        wired_output_id = sequence;
         audio_queue_post(Q_AUDIO_Y2_UNPLUG, wired_pause_id);
     }
-    int id = wired_pause_id;
+    int id = wired_pause_id ? wired_output_id : 0;
     pthread_mutex_unlock(&wired_lock);
     return id;
 }
@@ -182,8 +186,26 @@ bool audio_y2_wired_playback_resumed(void)
      * Inspect the request and playback state together on the PCM thread. */
     pthread_mutex_lock(&wired_lock);
     bool resumed = !wired_pause_id && play_status == PLAY_PLAYING;
+    if (resumed)
+        wired_output_id = 0;
     pthread_mutex_unlock(&wired_lock);
     return resumed;
+}
+
+int audio_y2_take_nontrack_mute(bool playback_channel)
+{
+    /* Video and other plugins reuse the music channel after stopping
+     * playback. Voice has its own channel and can play over a pause. */
+    int id = 0;
+    pthread_mutex_lock(&wired_lock);
+    if (play_status == PLAY_STOPPED ||
+        (play_status == PLAY_PAUSED && !playback_channel))
+    {
+        id = wired_output_id;
+        wired_output_id = 0;
+    }
+    pthread_mutex_unlock(&wired_lock);
+    return id;
 }
 #endif
 

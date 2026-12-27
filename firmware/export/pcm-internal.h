@@ -79,6 +79,9 @@ void pcm_play_data(pcm_play_callback_type get_more,
 void pcm_play_stop(void);
 void pcm_play_stop_int(void); /* requires PCM lock held */
 bool pcm_is_playing(void);
+#ifdef INNIOASIS_Y2
+bool pcm_y2_prepare_channel(bool playback_channel);
+#endif
 
 void pcm_set_frequency(unsigned int samplerate);
 unsigned int pcm_get_frequency(void);

@@ -371,6 +371,14 @@ void mixer_channel_play_data(enum pcm_mixer_channel channel,
 
     if (start && size)
     {
+#ifdef INNIOASIS_Y2
+        /* Under the PCM lock the Android writer can only be using its
+         * private copy. Clear both pre-mixed frames before adding new data.
+         * Never release while the track is still entering the mix. */
+        if (channels[PCM_MIXER_CHAN_PLAYBACK].status != CHANNEL_PLAYING &&
+            pcm_y2_prepare_channel(channel == PCM_MIXER_CHAN_PLAYBACK))
+            memset(downmix_buf, 0, sizeof(downmix_buf));
+#endif
         /* We have data - start the channel */
         chan->status = CHANNEL_PLAYING;
         chan->start = start;

@@ -48,6 +48,18 @@ static jmethodID stop_method;
 static jmethodID set_volume_method;
 #ifdef INNIOASIS_Y2
 static jmethodID wheel_volume_method, volume_limit_method;
+static jmethodID start_nontrack_method;
+static int wired_flush_id;
+
+/* Called with the PCM lock held, only for a new channel with actual data. */
+bool pcm_y2_prepare_channel(bool playback_channel)
+{
+    int id = audio_y2_take_nontrack_mute(playback_channel);
+    if (!id)
+        return false;
+    wired_flush_id = id;
+    return true;
+}
 #endif
 #ifdef INNIOASIS_Y1
 static jmethodID set_balance_method;
@@ -97,6 +109,16 @@ Java_org_rockbox_RockboxPCM_nativeWrite(JNIEnv *env, jobject this,
 
     while(left > 0 && pcm_data_size)
     {
+#ifdef INNIOASIS_Y2
+        /* A write already in flight when the channel started may have
+         * queued old samples. Flush on the sole writer, after that write
+         * returns and before sending any of the new channel's samples. */
+        if (wired_flush_id)
+        {
+            (*env)->CallVoidMethod(env, this, start_nontrack_method, wired_flush_id);
+            wired_flush_id = 0;
+        }
+#endif
         jint ret;
         jsize transfer_size = MIN((size_t)left, pcm_data_size);
         /* decrement both by the amount we're going to write */
@@ -204,6 +226,7 @@ static void sink_dma_init(void)
 #ifdef INNIOASIS_Y2
     wheel_volume_method = e->GetMethodID(env_ptr, RockboxPCM_class, "wheelVolume", "(I)I");
     volume_limit_method = e->GetMethodID(env_ptr, RockboxPCM_class, "setVolumeLimit", "(I)V");
+    start_nontrack_method = e->GetMethodID(env_ptr, RockboxPCM_class, "startNonTrack", "(I)V");
 #endif
     set_volume_method = e->GetMethodID(env_ptr, RockboxPCM_class, "set_volume", "(I)V");
 #ifdef INNIOASIS_Y1
