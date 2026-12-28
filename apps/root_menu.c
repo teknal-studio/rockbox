@@ -112,6 +112,18 @@ static void rootmenu_track_changed_callback(unsigned short id, void* param)
     struct mp3entry *id3 = ((struct track_event *)param)->id3;
     strmemccpy(current_track_path, id3->path, MAX_PATH);
 }
+
+#ifdef INNIOASIS_Y2
+/* UI thread only. A screen can remember which index its rows came from
+ * without keeping that index open while it waits for input. */
+static unsigned browser_database;
+
+bool database_browser_stale(void)
+{
+    return browser_database && browser_database != y2_card_ready();
+}
+#endif
+
 static int browser(void* param)
 {
     int ret_val;
@@ -127,6 +139,10 @@ static int browser(void* param)
     /* and stuff for the database browser */
 #ifdef HAVE_TAGCACHE
     static int last_db_dirlevel = 0, last_db_selection = 0, last_ft_dirlevel = 0;
+#ifdef INNIOASIS_Y2
+    static unsigned last_database;
+    unsigned database = 0;
+#endif
 #endif
 
     switch ((intptr_t)param)
@@ -178,16 +194,16 @@ static int browser(void* param)
 #ifdef HAVE_TAGCACHE
         case GO_TO_DBBROWSER:
 #ifdef INNIOASIS_Y2
-            if (!tagcache_is_usable())
+            database = y2_card_ready();
+            if (!database || !tagcache_is_usable())
             {
                 if (!y2_card_show() && y2_card_prompt())
                     y2_card_confirm();
                 return GO_TO_PREVIOUS;
             }
-            static unsigned last_database;
-            if (last_database != y2_card_ready())
+            if (last_database != database)
             {
-                last_database = y2_card_ready();
+                last_database = database;
                 last_db_dirlevel = last_db_selection = 0;
             }
 #else
@@ -319,17 +335,11 @@ static int browser(void* param)
     };
 
 #ifdef INNIOASIS_Y2
-    unsigned database = y2_card_ready();
-    if (filter == SHOW_ID3DB && !y2_card_enter(database))
-        ret_val = GO_TO_PREVIOUS;
-    else
-    {
-        ret_val = rockbox_browse(&browse);
-        if (filter == SHOW_ID3DB)
-            y2_card_leave();
-    }
-#else
+    browser_database = database;
+#endif
     ret_val = rockbox_browse(&browse);
+#ifdef INNIOASIS_Y2
+    browser_database = 0;
 #endif
 
     if (ret_val == GO_TO_WPS

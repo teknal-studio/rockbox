@@ -40,6 +40,7 @@
 #include "tagtree.h"
 #ifdef INNIOASIS_Y2
 #include "hosted/android/y2_card.h"
+#include "root_menu.h"
 #endif
 #include "lang.h"
 #include "logf.h"
@@ -1617,6 +1618,22 @@ static void tcs_get_basename(struct tagcache_search *tcs, bool is_basename)
     }
 }
 
+#ifdef INNIOASIS_Y2
+/* Only an actual search pins the index. Verify the browser's attempt after
+ * acquiring that pin so a cached row can never address a replacement index. */
+static bool browser_search(struct tagcache_search *tcs, int tag)
+{
+    if (!tagcache_search(tcs, tag))
+        return false;
+    if (!database_browser_stale())
+        return true;
+    tagcache_search_finish(tcs);
+    return false;
+}
+#else
+#define browser_search tagcache_search
+#endif
+
 static int retrieve_entries(struct tree_context *c, int offset, bool init)
 {
     logf( "%s", __func__);
@@ -1666,7 +1683,7 @@ static int retrieve_entries(struct tree_context *c, int offset, bool init)
         tag = tag_filename;
     }
 
-    if (!tagcache_search(&tcs, tag))
+    if (!browser_search(&tcs, tag))
         return -1;
 
     /* Prevent duplicate entries in the search list. */
@@ -2077,7 +2094,7 @@ int tagtree_load(struct tree_context* c)
 #ifdef INNIOASIS_Y2
     static unsigned loaded_database;
     unsigned current = y2_card_ready();
-    if (!current)
+    if (!current || database_browser_stale())
         return -1;
     if (loaded_database != current)
     {
@@ -2181,6 +2198,8 @@ int tagtree_enter(struct tree_context* c, bool is_visible)
     bool adjust_selection = true;
 
     dptr = tagtree_get_entry(c, c->selected_item);
+    if (!dptr)
+        return 0;
 
     c->dirfull = false;
     seek = dptr->extraseek;
@@ -2191,6 +2210,8 @@ int tagtree_enter(struct tree_context* c, bool is_visible)
             return 0;
 
         dptr = (tagtree_get_entry(c, c->special_entry_count+(rand() % (c->filesindir-c->special_entry_count))));
+        if (!dptr)
+            return 0;
         seek = dptr->extraseek;
     }
     newextra = dptr->newtable;
@@ -2404,10 +2425,12 @@ void tagtree_exit(struct tree_context* c, bool is_visible)
 int tagtree_get_filename(struct tree_context* c, char *buf, int buflen)
 {
     struct tagcache_search tcs;
-    int extraseek = tagtree_get_entry(c, c->selected_item)->extraseek;
+    struct tagentry *entry = tagtree_get_entry(c, c->selected_item);
+    if (!entry)
+        return -1;
+    int extraseek = entry->extraseek;
 
-
-    if (!tagcache_search(&tcs, tag_filename))
+    if (!browser_search(&tcs, tag_filename))
         return -1;
 
     if (!tagcache_retrieve(&tcs, extraseek, tcs.type, buf, buflen))
@@ -2425,7 +2448,8 @@ int tagtree_get_custom_action(struct tree_context* c)
 {
     if (c->dirlength == 0)
         return 0;
-    return tagtree_get_entry(c, c->selected_item)->customaction;
+    struct tagentry *entry = tagtree_get_entry(c, c->selected_item);
+    return entry ? entry->customaction : ONPLAY_NO_CUSTOMACTION;
 }
 
 static void swap_array_bool(bool *a, bool *b)
@@ -2476,7 +2500,7 @@ static bool insert_all_playlist(struct tree_context *c,
 
     cpu_boost(true);
 
-    if (!tagcache_search(&tcs, tag_filename))
+    if (!browser_search(&tcs, tag_filename))
     {
         splash(HZ, ID2P(LANG_TAGCACHE_BUSY));
         cpu_boost(false);
@@ -2586,7 +2610,10 @@ static bool insert_all_playlist(struct tree_context *c,
             }
         }
 
-        if (!tagcache_retrieve(&tcs, tagtree_get_entry(c, i)->extraseek, tcs.type, buf, sizeof buf))
+        struct tagentry *entry = tagtree_get_entry(c, i);
+        if (!entry)
+            break;
+        if (!tagcache_retrieve(&tcs, entry->extraseek, tcs.type, buf, sizeof buf))
             continue;
 
         if (playlist == NULL)
@@ -2628,6 +2655,12 @@ static bool insert_all_playlist(struct tree_context *c,
     return true;
 }
 
+static int selected_table(void)
+{
+    struct tagentry *entry = tagtree_get_entry(tc, tc->selected_item);
+    return entry ? entry->newtable : 0;
+}
+
 static bool goto_allsubentries(int newtable)
 {
     int i = 0;
@@ -2635,8 +2668,9 @@ static bool goto_allsubentries(int newtable)
         || newtable == TABLE_ALLSUBENTRIES_SORTED_BY_ALBUMS))
     {
         tagtree_enter(tc, false);
-        tagtree_load(tc);
-        newtable = tagtree_get_entry(tc, tc->selected_item)->newtable;
+        if (tagtree_load(tc) < 0)
+            return false;
+        newtable = selected_table();
         i++;
     }
     return (newtable == TABLE_PLAYTRACK);
@@ -2667,7 +2701,7 @@ static bool tagtree_insert_selection(int position, bool queue,
 #endif
         , 0, 0, 0);
 
-    newtable = tagtree_get_entry(tc, tc->selected_item)->newtable;
+    newtable = selected_table();
 
     if (newtable == TABLE_PLAYTRACK) /* Insert a single track? */
     {
@@ -2709,12 +2743,12 @@ bool tagtree_entries_iterate(struct tagcache_search *tcs,
     int ret = true;
     int dirlevel = tc->dirlevel;
     int selected_item = tc->selected_item;
-    int newtable = tagtree_get_entry(tc, tc->selected_item)->newtable;
+    int newtable = selected_table();
 
     cpu_boost(true);
     if (!goto_allsubentries(newtable))
         ret = false;
-    else if (tagcache_search(tcs, tag_filename))
+    else if (browser_search(tcs, tag_filename))
     {
         last_tick = current_tick + HZ/2;
         splash_progress_set_delay(HZ / 2); /* wait 1/2 sec before progress */
@@ -2730,8 +2764,9 @@ bool tagtree_entries_iterate(struct tagcache_search *tcs,
                 last_tick = current_tick;
             }
 
-            if (!action_cb(tagcache_retrieve(tcs, tagtree_get_entry(tc, i)->extraseek,
-                                             tcs->type, buf, buf_sz) ? buf : NULL))
+            struct tagentry *entry = tagtree_get_entry(tc, i);
+            if (!entry || !action_cb(tagcache_retrieve(tcs, entry->extraseek,
+                                                        tcs->type, buf, buf_sz) ? buf : NULL))
             {
                 ret = false;
                 break;
@@ -2758,7 +2793,7 @@ bool tagtree_get_subentry_filename(char *buf, size_t bufsize)
     int ret = true;
     int dirlevel = tc->dirlevel;
     int selected_item = tc->selected_item;
-    int newtable = tagtree_get_entry(tc, tc->selected_item)->newtable;
+    int newtable = selected_table();
 
     if (!goto_allsubentries(newtable) || tagtree_get_filename(tc, buf, bufsize) < 0)
         ret = false;
@@ -2775,8 +2810,8 @@ bool tagtree_current_playlist_insert(int position, bool queue)
 
 int tagtree_add_to_playlist(const char* playlist, bool new_playlist)
 {
-    if (!new_playlist)
-        tagtree_load(tc); /* because display_playlists was called */
+    if (!new_playlist && tagtree_load(tc) < 0) /* after display_playlists */
+        return -1;
     return tagtree_insert_selection(0, false, playlist, new_playlist) ? 0 : -1;
 }
 
@@ -2784,6 +2819,11 @@ static int tagtree_play_folder(struct tree_context* c)
 {
     logf( "%s", __func__);
     int start_index = c->selected_item;
+#ifdef INNIOASIS_Y2
+    /* The playlist replacement confirmation may have waited for input. */
+    if (database_browser_stale())
+        return -1;
+#endif
 
     if (playlist_create(NULL, NULL) < 0)
     {
@@ -2794,6 +2834,10 @@ static int tagtree_play_folder(struct tree_context* c)
     if (!insert_all_playlist(c, NULL, false, PLAYLIST_INSERT_LAST, false))
         return -2;
 
+#ifdef INNIOASIS_Y2
+    if (database_browser_stale())
+        return -1;
+#endif
     int n = c->filesindir;
     bool has_playlist_been_randomized = n > playlist_get_current()->max_playlist_size;
     if (has_playlist_been_randomized)
@@ -2821,6 +2865,10 @@ static struct tagentry* tagtree_get_entry(struct tree_context *c, int id)
 {
     struct tagentry *entry;
     int realid = id - current_offset;
+#ifdef INNIOASIS_Y2
+    if (database_browser_stale())
+        return NULL;
+#endif
 
     /* Load the next chunk if necessary. */
     if (realid >= current_entry_count || realid < 0)
@@ -2835,6 +2883,10 @@ static struct tagentry* tagtree_get_entry(struct tree_context *c, int id)
         }
         realid = id - current_offset;
         cpu_boost(false);
+#ifdef INNIOASIS_Y2
+        if (database_browser_stale() || realid < 0 || realid >= current_entry_count)
+            return NULL;
+#endif
     }
 
     entry = get_entries(c);
@@ -2846,7 +2898,14 @@ char* tagtree_get_entry_name(struct tree_context *c, int id,
 {
     struct tagentry *entry = tagtree_get_entry(c, id);
     if (!entry)
+    {
+#ifdef INNIOASIS_Y2
+        strmemccpy(buf, "", bufsize);
+        return buf;
+#else
         return NULL;
+#endif
+    }
 
     unsigned char *name = entry->name;
 

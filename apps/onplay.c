@@ -57,6 +57,7 @@
 #include "tagtree.h"
 #ifdef INNIOASIS_Y2
 #include "hosted/android/y2_card.h"
+#include "root_menu.h"
 #endif
 #endif
 #include "cuesheet.h"
@@ -303,6 +304,10 @@ static int add_to_playlist(void* arg)
     /* warn if replacing the playlist */
     if (new_playlist && !warn_on_pl_erase())
         return 1;
+#ifdef INNIOASIS_Y2
+    if (selected_file.context == CONTEXT_ID3DB && database_browser_stale())
+        return 1;
+#endif
 
     splash(0, ID2P(LANG_WAIT));
 
@@ -327,6 +332,10 @@ static int add_to_playlist(void* arg)
     }
 
     op_playlist_insert_selected(position, queue);
+#ifdef INNIOASIS_Y2
+    if (selected_file.context == CONTEXT_ID3DB && database_browser_stale())
+        return 1;
+#endif
 
     if (new_playlist && (playlist_amount() > 0))
     {
