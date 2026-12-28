@@ -2319,6 +2319,15 @@ static void db_log(const char *prefix, const char *msg)
 }
 #endif
 
+#ifdef Y2_DATABASE
+/* Android can list protected entries that the app cannot open. Only skip
+ * the affected entry. A root or directory stream failure is always fatal. */
+static bool y2_skip_entry_error(int err)
+{
+    return err == EACCES || err == EPERM || err == ENAMETOOLONG;
+}
+#endif
+
 /* GCC 3.4.6 for Coldfire can choose to inline this function. Not a good
  * idea, as it uses lots of stack and is called from a recursive function
  * (check_dir).
@@ -2414,8 +2423,10 @@ static void NO_INLINE add_tagcache(char *path, unsigned long mtime)
 #ifdef Y2_DATABASE
         /* A malformed audio file can be skipped. A lost file or device
          * must never look like a successful shorter scan. */
-        if (errno == EIO || errno == ENODEV || errno == EACCES ||
-            errno == EMFILE || errno == ENOMEM || !file_exists(path))
+        int err = errno;
+        if (!y2_skip_entry_error(err) &&
+            (err == EIO || err == ENODEV || err == EMFILE || err == ENFILE ||
+             err == ENOMEM || !file_exists(path)))
             y2_write_failed = true;
 #endif
         logf("get_metadata failed: %s", path);
@@ -5068,15 +5079,21 @@ static int free_search_roots(struct search_roots_ll * start)
 #define free_search_roots(a) do {} while(0)
 #endif
 
-static bool check_dir(const char *dirname, int add_files)
+enum dir_scan_result { DIR_SCAN_FAILED, DIR_SCAN_SKIPPED, DIR_SCAN_OK };
+
+static enum dir_scan_result check_dir(const char *dirname, int add_files)
 {
-    int success = false;
+    enum dir_scan_result result = DIR_SCAN_FAILED;
 
     DIR *dir = opendir(dirname);
     if (!dir)
     {
+#ifdef Y2_DATABASE
+        if (y2_skip_entry_error(errno))
+            return DIR_SCAN_SKIPPED;
+#endif
         logf("tagcache: opendir(%s) failed", dirname);
-        return false;
+        return DIR_SCAN_FAILED;
     }
 
     /* check for a database.ignore and database.unignore */
@@ -5097,9 +5114,9 @@ static bool check_dir(const char *dirname, int add_files)
         if (entry == NULL)
         {
 #ifdef Y2_DATABASE
-            success = errno == 0;
+            result = errno ? DIR_SCAN_FAILED : DIR_SCAN_OK;
 #else
-            success = true;
+            result = DIR_SCAN_OK;
 #endif
             break;
         }
@@ -5112,17 +5129,22 @@ static bool check_dir(const char *dirname, int add_files)
 #endif
         struct dirinfo info = dir_get_info(dir, entry);
 #ifdef Y2_DATABASE
+        int err = errno;
         /* Never add additional roots or follow links off the removable card. */
         if (info.attribute & ATTR_LINK)
             continue;
-        if (errno && !info.attribute && !info.mtime)
+        if (err && !info.attribute && !info.mtime)
+        {
+            if (y2_skip_entry_error(err))
+                continue;
             break;
+        }
 #endif
         size_t len = strlen(curpath);
 #ifdef Y2_DATABASE
         /* path_append starts at the last character of curpath. */
         if (strlen(entry->d_name) + 2 >= sizeof(curpath) - len)
-            break;
+            continue;
 #endif
         path_append(&curpath[len-1], PA_SEP_HARD, entry->d_name,
                     sizeof (curpath) - len);
@@ -5138,7 +5160,7 @@ static bool check_dir(const char *dirname, int add_files)
             else
 #endif /* SIMULATOR */
 #ifdef Y2_DATABASE
-                if (!check_dir(curpath, add_files))
+                if (check_dir(curpath, add_files) == DIR_SCAN_FAILED)
                 {
                     str_setlen(curpath, len);
                     break;
@@ -5166,7 +5188,7 @@ static bool check_dir(const char *dirname, int add_files)
 
     closedir(dir);
 
-    return success;
+    return result;
 }
 
 void tagcache_screensync_event(void)
@@ -5301,7 +5323,7 @@ void do_tagcache_build(const char *path[])
         if (ret)
         {
             if (dir_exists(this->path))
-                ret = check_dir(this->path, true);
+                ret = check_dir(this->path, true) == DIR_SCAN_OK;
             else
             {
                 logf("Dir not found %s", this->path);
