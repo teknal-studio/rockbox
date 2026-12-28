@@ -8,7 +8,8 @@
 #define Y2_CARD_ROOT "/storage/sdcard1"
 #endif
 
-enum y2_phase { Y2_ABSENT, Y2_CHECKING, Y2_NEW, Y2_SCANNING, Y2_INDEXING,
+/* Keep the JNI phase values in sync with Y2CardState. */
+enum y2_phase { Y2_ABSENT, Y2_CHECKING, Y2_SCANNING = 3, Y2_INDEXING,
                 Y2_READY, Y2_FAILED };
 
 struct y2_status {
@@ -29,9 +30,7 @@ bool y2_card_busy(void);
 bool y2_card_enter(unsigned attempt);
 void y2_card_leave(void);
 bool y2_card_request(int64_t generation, bool update);
-bool y2_card_show(void);
-bool y2_card_prompt(void);
-void y2_card_confirm(void); /* Android yes/no dialog for the current mount */
+void y2_card_show(void);
 
 /* Only the tagcache thread runs these. */
 void y2_card_work(bool (*build)(const char *, const char *, bool));

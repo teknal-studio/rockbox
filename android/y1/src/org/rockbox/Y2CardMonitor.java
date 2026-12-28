@@ -79,10 +79,6 @@ final class Y2CardMonitor extends BroadcastReceiver {
                 && !Y2RockboxHandover.handingOver());
     }
 
-    static boolean isCurrent(long mount) {
-        return instance != null && instance.state.mounted && instance.state.generation == mount;
-    }
-
     static void suspend() {
         if (instance != null) instance.change(false);
     }
@@ -97,7 +93,6 @@ final class Y2CardMonitor extends BroadcastReceiver {
         main.removeCallbacks(hideFailure);
         Y2DatabaseOverlay.render(state);
         nativeCardState(state.generation, available, filesDir);
-        if (!available) RockboxYesno.dismissCardPrompt();
     }
 
     /* Native threads only post. A delayed post reads today's snapshot. */

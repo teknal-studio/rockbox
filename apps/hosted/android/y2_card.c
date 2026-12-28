@@ -164,15 +164,7 @@ bool y2_card_busy(void)
     return result;
 }
 
-bool y2_card_prompt(void)
-{
-    pthread_mutex_lock(&lock);
-    bool result = state.phase == Y2_NEW || (state.phase == Y2_FAILED && !known);
-    pthread_mutex_unlock(&lock);
-    return result;
-}
-
-bool y2_card_show(void)
+void y2_card_show(void)
 {
     pthread_mutex_lock(&lock);
     bool scanning = state.phase == Y2_SCANNING || state.phase == Y2_INDEXING;
@@ -182,14 +174,13 @@ bool y2_card_show(void)
     pthread_mutex_unlock(&lock);
     if (scanning && notify)
         notify();
-    return scanning;
 }
 
 bool y2_card_request(int64_t generation, bool update)
 {
     pthread_mutex_lock(&lock);
     bool accept = generation == state.mount && (state.phase == Y2_READY ||
-                  (!update && (state.phase == Y2_NEW || state.phase == Y2_FAILED)));
+                  (!update && state.phase == Y2_FAILED));
     if (accept) {
         manual = true;
         updating = update;
@@ -321,8 +312,8 @@ void y2_card_work(bool (*build)(const char *, const char *, bool))
         observed_mount = mount;
         strcpy(observed_cid, cid);
     }
-    /* A prompt for an unidentified mount can only build a disposable index,
-     * even if a later probe happens to obtain a CID. */
+    /* Even an explicit rebuild stays anonymous if this mount started
+     * without a readable CID. Never inherit another card's history. */
     if (!*observed_cid)
         cid[0] = 0;
     bool valid = mount == observed_mount && !strcmp(cid, observed_cid);
@@ -346,13 +337,8 @@ void y2_card_work(bool (*build)(const char *, const char *, bool))
             notify();
         return;
     }
+    /* Every mount scans. Only an existing record supplies history. */
     known = active >= 0;
-    if (!known && !requested) {
-        state.phase = Y2_NEW;
-        busy = false;
-        pthread_mutex_unlock(&lock);
-        return;
-    }
     state.attempt++;
     state.tracks = state.step = state.maximum = state.reopen = 0;
     state.phase = Y2_SCANNING;

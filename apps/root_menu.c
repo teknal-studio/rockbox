@@ -197,8 +197,7 @@ static int browser(void* param)
             database = y2_card_ready();
             if (!database || !tagcache_is_usable())
             {
-                if (!y2_card_show() && y2_card_prompt())
-                    y2_card_confirm();
+                y2_card_show();
                 return GO_TO_PREVIOUS;
             }
             if (last_database != database)

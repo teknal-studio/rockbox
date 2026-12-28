@@ -168,7 +168,7 @@ static int dirs_to_scan(void)
     if(plugin_load(VIEWERS_DIR"/db_folder_select.rock", NULL) > PLUGIN_OK)
     {
 #ifdef INNIOASIS_Y2
-        y2_card_confirm();
+        tagcache_rebuild_with_splash();
 #else
         static const char *lines[] = {ID2P(LANG_TAGCACHE_BUSY),
                                       ID2P(LANG_TAGCACHE_FORCE_UPDATE)};
@@ -670,24 +670,19 @@ static int autoresume_callback(int action,
     (void)this_item;
     (void)this_list;
 
+#ifndef INNIOASIS_Y2
     if (action == ACTION_EXIT_MENUITEM  /* on exit */
         && global_settings.autoresume_enable
-#ifdef INNIOASIS_Y2
-        && y2_card_prompt()
-#endif
         && !tagcache_is_usable())
     {
-#ifdef INNIOASIS_Y2
-        y2_card_confirm();
-#else
         static const char *lines[] = {ID2P(LANG_TAGCACHE_BUSY),
                                       ID2P(LANG_TAGCACHE_FORCE_UPDATE)};
         static const struct text_message message = {lines, 2};
 
         if (gui_syncyesno_run(&message, NULL, NULL) == YESNO_YES)
             tagcache_rebuild_with_splash();
-#endif
     }
+#endif
     return action;
 }
 

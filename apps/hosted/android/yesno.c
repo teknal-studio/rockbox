@@ -28,27 +28,6 @@
 #include "lang.h"
 #include "kernel.h"
 #include "splash.h"
-#ifdef INNIOASIS_Y2
-#include "y2_card.h"
-
-/* The native UI thread runs one synchronous dialog at a time. */
-static jlong prompt_mount;
-
-void y2_card_confirm(void)
-{
-    static const char *lines[] = {ID2P(LANG_TAGCACHE_BUSY),
-                                  ID2P(LANG_TAGCACHE_FORCE_UPDATE)};
-    static const struct text_message message = {lines, 2};
-    struct y2_status s;
-    y2_card_state(&s);
-    if (s.phase != Y2_READY && !y2_card_prompt())
-        return;
-    prompt_mount = s.mount;
-    if (gui_syncyesno_run(&message, NULL, NULL) == YESNO_YES)
-        y2_card_request(s.mount, false);
-    prompt_mount = 0;
-}
-#endif
 
 extern JNIEnv   *env_ptr;
 static jobject   RockboxYesno_instance = NULL;
@@ -85,11 +64,7 @@ static void yesno_init(void)
                                        "yesno_display",
                                        "(Ljava/lang/String;"
                                        "Ljava/lang/String;"
-#ifdef INNIOASIS_Y2
-                                       "Ljava/lang/String;J)V");
-#else
                                        "Ljava/lang/String;)V");
-#endif
         yesno_is_usable = e->GetMethodID(env_ptr, RockboxYesno_class,
                                        "is_usable", "()Z");
     }
@@ -131,11 +106,7 @@ enum yesno_res gui_syncyesno_run(const struct text_message * main_message,
     jstring no  = (*env_ptr)->NewStringUTF(env_ptr, str(LANG_SET_BOOL_NO));
 
     e->CallVoidMethod(env_ptr, RockboxYesno_instance, yesno_func,
-#ifdef INNIOASIS_Y2
-                      message, yes, no, prompt_mount);
-#else
                       message, yes, no);
-#endif
 
     semaphore_wait(&yesno_done, TIMEOUT_BLOCK);
 
