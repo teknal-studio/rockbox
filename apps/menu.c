@@ -448,6 +448,13 @@ int do_menu(const struct menu_item_ex *start_menu, int *start_selected,
                                 list_do_action_timeout(&lists, HZ));
             /* HZ so the status bar redraws corectly */
 
+#ifdef INNIOASIS_Y2
+        /* A Database context menu can outlive its selection. Unwind it via
+         * normal Cancel handling, without swallowing shutdown events. */
+        if (!IS_SYSEVENT(action) && database_browser_stale())
+            action = ACTION_STD_CANCEL;
+#endif
+
         /* query audio status to see if it changed */
         redraw_lists = query_audio_status(&old_audio_status);
 

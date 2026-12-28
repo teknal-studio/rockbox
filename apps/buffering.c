@@ -35,6 +35,9 @@
 #include "playback.h"
 #endif
 #include "buffering.h"
+#ifdef INNIOASIS_Y2
+#include "hosted/android/y2_card.h"
+#endif
 #include "linked_list.h"
 
 /* Define LOGF_ENABLE to enable logf output in this file */
@@ -634,6 +637,11 @@ static bool buffer_handle(int handle_id, size_t to_buffer)
         return true;
     }
 
+#ifdef INNIOASIS_Y2
+    struct y2_status source;
+    if (h->type == TYPE_ID3)
+        y2_card_state(&source);
+#endif
     if (h->fd < 0) { /* file closed, reopen */
         if (h->path[0] != '\0')
             h->fd = open(h->path, O_RDONLY);
@@ -653,6 +661,10 @@ static bool buffer_handle(int handle_id, size_t to_buffer)
     if (h->type == TYPE_ID3) {
         get_metadata_ex(ringbuf_ptr(h->data),
                         h->fd, h->path, METADATA_CLOSE_FD_ON_EXIT);
+#ifdef INNIOASIS_Y2
+        /* TRACK_BUFFER may run much later, after a different card mounted. */
+        ((struct mp3entry *)ringbuf_ptr(h->data))->y2_mount = source.mount;
+#endif
         h->fd = -1; /* with above, behavior same as close_fd */
         h->widx = ringbuf_add(h->data, h->filesize);
         h->end  = h->filesize;

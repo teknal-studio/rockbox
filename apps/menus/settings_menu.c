@@ -34,6 +34,9 @@
 #include "exported_menus.h"
 #include "tree.h"
 #include "tagtree.h"
+#ifdef INNIOASIS_Y2
+#include "hosted/android/y2_card.h"
+#endif
 #include "usb.h"
 #include "splash.h"
 #include "yesno.h"
@@ -126,6 +129,10 @@ int mask = global_settings.bt_selective_softlock_actions_mask;
 
 static void tagcache_rebuild_with_splash(void)
 {
+#ifdef INNIOASIS_Y2
+    if (!tagcache_rebuild())
+        y2_card_show();
+#else
     tagcache_rebuild();
     splash(HZ*2, ID2P(LANG_TAGCACHE_FORCE_UPDATE_SPLASH));
 #ifdef INNIOASIS_Y1
@@ -135,10 +142,15 @@ static void tagcache_rebuild_with_splash(void)
     system("am force-stop org.rockbox");
     system("monkey -p org.rockbox -c android.intent.category.LAUNCHER 1");
 #endif
+#endif
 }
 
 static void tagcache_update_with_splash(void)
 {
+#ifdef INNIOASIS_Y2
+    if (!tagcache_update())
+        y2_card_show();
+#else
     tagcache_update();
     splash(HZ*2, ID2P(LANG_TAGCACHE_FORCE_UPDATE_SPLASH));
 #ifdef INNIOASIS_Y1
@@ -148,18 +160,23 @@ static void tagcache_update_with_splash(void)
     system("am force-stop org.rockbox");
     system("monkey -p org.rockbox -c android.intent.category.LAUNCHER 1");
 #endif
+#endif
 }
 
 static int dirs_to_scan(void)
 {
     if(plugin_load(VIEWERS_DIR"/db_folder_select.rock", NULL) > PLUGIN_OK)
     {
+#ifdef INNIOASIS_Y2
+        tagcache_rebuild_with_splash();
+#else
         static const char *lines[] = {ID2P(LANG_TAGCACHE_BUSY),
                                       ID2P(LANG_TAGCACHE_FORCE_UPDATE)};
         static const struct text_message message = {lines, 2};
 
         if (gui_syncyesno_run(&message, NULL, NULL) == YESNO_YES)
             tagcache_rebuild_with_splash();
+#endif
     }
     return 0;
 }
@@ -653,6 +670,7 @@ static int autoresume_callback(int action,
     (void)this_item;
     (void)this_list;
 
+#ifndef INNIOASIS_Y2
     if (action == ACTION_EXIT_MENUITEM  /* on exit */
         && global_settings.autoresume_enable
         && !tagcache_is_usable())
@@ -664,6 +682,7 @@ static int autoresume_callback(int action,
         if (gui_syncyesno_run(&message, NULL, NULL) == YESNO_YES)
             tagcache_rebuild_with_splash();
     }
+#endif
     return action;
 }
 

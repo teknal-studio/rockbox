@@ -55,6 +55,10 @@
 #include "playlist_catalog.h"
 #ifdef HAVE_TAGCACHE
 #include "tagtree.h"
+#ifdef INNIOASIS_Y2
+#include "hosted/android/y2_card.h"
+#include "root_menu.h"
+#endif
 #endif
 #include "cuesheet.h"
 #include "statusbar-skinned.h"
@@ -300,6 +304,10 @@ static int add_to_playlist(void* arg)
     /* warn if replacing the playlist */
     if (new_playlist && !warn_on_pl_erase())
         return 1;
+#ifdef INNIOASIS_Y2
+    if (selected_file.context == CONTEXT_ID3DB && database_browser_stale())
+        return 1;
+#endif
 
     splash(0, ID2P(LANG_WAIT));
 
@@ -324,6 +332,10 @@ static int add_to_playlist(void* arg)
     }
 
     op_playlist_insert_selected(position, queue);
+#ifdef INNIOASIS_Y2
+    if (selected_file.context == CONTEXT_ID3DB && database_browser_stale())
+        return 1;
+#endif
 
     if (new_playlist && (playlist_amount() > 0))
     {
@@ -627,9 +639,25 @@ static int set_rating_inline(void)
     struct mp3entry* id3 = audio_current_track();
     if (id3 && id3->tagcache_idx && global_settings.runtimedb)
     {
+#ifdef INNIOASIS_Y2
+        /* The player can advance or the card can change in the editor. */
+        unsigned database = id3->y2_database;
+        long index = id3->tagcache_idx;
+        int rating = id3->rating;
+        set_int_ex(str(LANG_MENU_SET_RATING), "", UNIT_INT, &rating,
+                   NULL, 1, 0, 10, NULL, NULL);
+        if (!y2_card_enter(database))
+            return 0;
+        id3 = audio_current_track();
+        if (id3 && id3->y2_database == database && id3->tagcache_idx == index)
+            id3->rating = rating;
+        tagcache_update_numeric(index-1, tag_rating, rating);
+        y2_card_leave();
+#else
         set_int_ex(str(LANG_MENU_SET_RATING), "", UNIT_INT, (void*)(&id3->rating),
                    NULL, 1, 0, 10, NULL, NULL);
         tagcache_update_numeric(id3->tagcache_idx-1, tag_rating, id3->rating);
+#endif
     }
     else
         splash(HZ*2, ID2P(LANG_ID3_NO_INFO));

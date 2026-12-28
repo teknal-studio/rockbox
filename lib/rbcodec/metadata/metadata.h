@@ -296,6 +296,10 @@ struct mp3entry {
     unsigned char autoresumable; /* caches result of autoresumable() */
 
     /* runtime database fields */
+#ifdef INNIOASIS_Y2
+    int64_t y2_mount; /* recorded before opening buffered metadata */
+    unsigned y2_database; /* tagcache_idx belongs only to this publication */
+#endif
     long tagcache_idx;     /* 0=invalid, otherwise idx+1 */
     int rating;
     int score;

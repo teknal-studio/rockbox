@@ -70,6 +70,9 @@ enum {
 };
 #ifndef PLUGIN
 extern struct menu_item_ex root_menu_;
+#ifdef INNIOASIS_Y2
+bool database_browser_stale(void);
+#endif
 
 void root_menu_load_from_cfg(void* setting, char *value);
 char* root_menu_write_to_cfg(void* setting, char*buf, int buf_len);

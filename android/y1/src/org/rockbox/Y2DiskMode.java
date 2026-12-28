@@ -69,7 +69,7 @@ final class Y2DiskMode
     private final Context ctx;
     private final StorageManager sm;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private boolean hostConnected = false;
+    private volatile boolean hostConnected = false;
     private boolean exitRequested = false;
 
     private final Runnable tryShare = new Runnable() {
@@ -99,9 +99,11 @@ final class Y2DiskMode
             Log.d(TAG, action + " " + intent.getData());
             if ("android.intent.action.UMS_CONNECTED".equals(action)) {
                 hostConnected = true;
+                Y2CardMonitor.suspend();
                 schedule();
             } else if ("android.intent.action.UMS_DISCONNECTED".equals(action)) {
                 hostConnected = false;
+                Y2CardMonitor.recheck();
                 handler.removeCallbacks(tryShare);
                 /* unplugged before sharing: Rockbox may have exited already,
                  * and ending the process restarts it */
@@ -219,8 +221,10 @@ final class Y2DiskMode
         /* Rockbox's native state can't start twice in one process */
         if (Y2StartGate.SHARED.processUsed())
             handler.postDelayed(endProcess, END_PROCESS_MS);
-        else
+        else {
             exitRequested = false;
+            Y2CardMonitor.recheck();
+        }
     }
 
     /** Y2PlaylistSync, when a sync ends: share now if a host waited. */
@@ -236,7 +240,7 @@ final class Y2DiskMode
     static boolean holdsStart()
     {
         Y2DiskMode d = instance;
-        return d != null && (d.exitRequested || d.usbMassStorageConnected());
+        return d != null && (d.exitRequested || d.hostConnected || d.usbMassStorageConnected());
     }
 
     /* Rockbox's home is shared over USB */

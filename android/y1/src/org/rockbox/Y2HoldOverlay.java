@@ -28,6 +28,7 @@ import android.os.Vibrator;
 import android.util.TypedValue;
 import android.view.View;
 import android.widget.FrameLayout;
+import java.util.HashSet;
 
 /**
  * Innioasis Y2: carries out Y2Hold's decisions. Button events from every
@@ -100,6 +101,7 @@ public class Y2HoldOverlay extends View
             return fb;
         FrameLayout box = new FrameLayout(c);
         box.addView(fb);
+        box.addView(new Y2DatabaseOverlay(c));
         Y2HoldOverlay o = new Y2HoldOverlay(c);
         box.addView(o);
         current = o;
@@ -123,18 +125,33 @@ public class Y2HoldOverlay extends View
 
     private static final class Glue implements Y2Hold.Out
     {
+        private final HashSet<Integer> hiddenKeys = new HashSet<Integer>();
+
         public void pass(int keycode, boolean down)
         {
+            if (down && Y2DatabaseOverlay.showing() && Y2Hold.blockable(keycode)) {
+                hiddenKeys.add(keycode);
+                return;
+            }
+            if (hiddenKeys.remove(keycode) && !down)
+                return;
             result = RockboxFramebuffer.nativeButtonHandler(keycode, down);
         }
 
         public void passRepeat(int keycode)
         {
+            if (hiddenKeys.contains(keycode) ||
+                    (Y2DatabaseOverlay.showing() && Y2Hold.blockable(keycode)))
+                return;
             result = RockboxFramebuffer.nativeButtonHandlerRepeat(keycode);
         }
 
         public void back(boolean longPress)
         {
+            if (Y2DatabaseOverlay.showing()) {
+                if (!longPress) Y2CardMonitor.hideProgress();
+                return;
+            }
             RockboxFramebuffer.nativeBackPress(longPress);
         }
 

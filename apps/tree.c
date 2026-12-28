@@ -735,7 +735,6 @@ static int dirbrowse(void)
     char* currdir = tc.currdir; /* just a shortcut */
 #ifdef HAVE_TAGCACHE
     bool id3db = *tc.dirfilter == SHOW_ID3DB;
-
     if (id3db)
         curr_context=CONTEXT_ID3DB;
     else
@@ -769,6 +768,14 @@ static int dirbrowse(void)
         keyclick_set_callback(gui_synclist_keyclick_callback, &tree_lists);
         button = get_action(CONTEXT_TREE|ALLOW_SOFTLOCK,
                             list_do_action_timeout(&tree_lists, HZ/2));
+#ifdef INNIOASIS_Y2
+        if (id3db && database_browser_stale())
+        {
+            if (button & SYS_EVENT)
+                default_event_handler(button);
+            return exit_to_new_screen(GO_TO_PREVIOUS);
+        }
+#endif
         oldbutton = button;
         gui_synclist_do_button(&tree_lists, &button);
         tc.selected_item = gui_synclist_get_sel_pos(&tree_lists);
@@ -878,6 +885,10 @@ static int dirbrowse(void)
                 else if (!enter_shortcuts_menu)
                 {
                     int ret = quickscreen_show(button);
+#ifdef INNIOASIS_Y2
+                    if (id3db && database_browser_stale())
+                        return exit_to_new_screen(GO_TO_PREVIOUS);
+#endif
                     if (ret == QUICKSCREEN_IN_USB)
                         reload_dir = true;
                     else if (ret == QUICKSCREEN_GOTO_SHORTCUTS_MENU)
@@ -889,6 +900,10 @@ static int dirbrowse(void)
                     int last_screen = global_status.last_screen;
                     global_status.last_screen = GO_TO_SHORTCUTMENU;
                     int shortcut_ret = do_shortcut_menu(NULL);
+#ifdef INNIOASIS_Y2
+                    if (id3db && database_browser_stale())
+                        shortcut_ret = GO_TO_PREVIOUS;
+#endif
                     if (shortcut_ret == GO_TO_PREVIOUS)
                         global_status.last_screen = last_screen;
                     else
@@ -968,6 +983,10 @@ static int dirbrowse(void)
                     }
                     onplay_result = onplay(buf, attr, curr_context, hotkey, customaction);
                 }
+#ifdef INNIOASIS_Y2
+                if (id3db && database_browser_stale())
+                    return exit_to_new_screen(GO_TO_PREVIOUS);
+#endif
                 switch (onplay_result)
                 {
                     case ONPLAY_MAINMENU:
@@ -1029,6 +1048,12 @@ static int dirbrowse(void)
 
 
     check_rescan:
+#ifdef INNIOASIS_Y2
+        /* The active index may have changed in a nested screen or prompt.
+         * Never redraw its cached rows or restore its selection on a new card. */
+        if (id3db && database_browser_stale())
+            return exit_to_new_screen(GO_TO_PREVIOUS);
+#endif
         /* do we need to rescan dir? */
         if (reload_dir || reload_root ||
             lastfilter != *tc.dirfilter ||

@@ -69,6 +69,9 @@
 #ifdef HAVE_TAGCACHE
 #include "tagcache.h"
 #include "tagtree.h"
+#ifdef INNIOASIS_Y2
+#include "hosted/android/y2_card.h"
+#endif
 #endif
 #include "language.h"
 #include "plugin.h"
@@ -109,6 +112,18 @@ static void rootmenu_track_changed_callback(unsigned short id, void* param)
     struct mp3entry *id3 = ((struct track_event *)param)->id3;
     strmemccpy(current_track_path, id3->path, MAX_PATH);
 }
+
+#ifdef INNIOASIS_Y2
+/* UI thread only. A screen can remember which index its rows came from
+ * without keeping that index open while it waits for input. */
+static unsigned browser_database;
+
+bool database_browser_stale(void)
+{
+    return browser_database && browser_database != y2_card_ready();
+}
+#endif
+
 static int browser(void* param)
 {
     int ret_val;
@@ -124,6 +139,10 @@ static int browser(void* param)
     /* and stuff for the database browser */
 #ifdef HAVE_TAGCACHE
     static int last_db_dirlevel = 0, last_db_selection = 0, last_ft_dirlevel = 0;
+#ifdef INNIOASIS_Y2
+    static unsigned last_database;
+    unsigned database = 0;
+#endif
 #endif
 
     switch ((intptr_t)param)
@@ -174,6 +193,19 @@ static int browser(void* param)
         break;
 #ifdef HAVE_TAGCACHE
         case GO_TO_DBBROWSER:
+#ifdef INNIOASIS_Y2
+            database = y2_card_ready();
+            if (!database || !tagcache_is_usable())
+            {
+                y2_card_show();
+                return GO_TO_PREVIOUS;
+            }
+            if (last_database != database)
+            {
+                last_database = database;
+                last_db_dirlevel = last_db_selection = 0;
+            }
+#else
             if (!tagcache_is_usable())
             {
                 bool reinit_attempted = false;
@@ -279,6 +311,7 @@ static int browser(void* param)
             }
             if (!tagcache_is_usable())
                 return GO_TO_PREVIOUS;
+#endif
             if (!tagtree_ready())
             {
                 splashf(HZ*3, "%s\n%s", str(LANG_FILE_NOT_FOUND),
@@ -300,7 +333,13 @@ static int browser(void* param)
         .root = folder,
     };
 
+#ifdef INNIOASIS_Y2
+    browser_database = database;
+#endif
     ret_val = rockbox_browse(&browse);
+#ifdef INNIOASIS_Y2
+    browser_database = 0;
+#endif
 
     if (ret_val == GO_TO_WPS
         || ret_val == GO_TO_PREVIOUS_MUSIC
