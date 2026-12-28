@@ -544,13 +544,35 @@ void touchscreen_enable_device(bool en)
 }
 
 static int hp_state;
+#ifdef INNIOASIS_Y2
+static int wired_inserted;
+
+JNIEXPORT void JNICALL
+Java_org_rockbox_monitors_HeadphoneMonitor_postWiredStateChanged(JNIEnv *env,
+                                                               jobject this,
+                                                               jboolean inserted)
+{
+    (void)env; (void)this;
+    __atomic_store_n(&wired_inserted, inserted, __ATOMIC_RELAXED);
+}
+
+bool y2_bluetooth_connected(void)
+{
+    return __atomic_load_n(&hp_state, __ATOMIC_RELAXED) != 0;
+}
+#endif
+
 JNIEXPORT void JNICALL
 Java_org_rockbox_monitors_HeadphoneMonitor_postHpStateChanged(JNIEnv *env,
                                                             jobject this,
                                                             jint state)
 {
     (void)env; (void)this;
+#ifdef INNIOASIS_Y2
+    __atomic_store_n(&hp_state, state, __ATOMIC_RELAXED);
+#else
     hp_state = state;
+#endif
 }
 /* Tell if anything is in the jack.
  * 
@@ -559,6 +581,10 @@ Java_org_rockbox_monitors_HeadphoneMonitor_postHpStateChanged(JNIEnv *env,
  * we need the above callback) */
 bool headphones_inserted(void)
 {
+#ifdef INNIOASIS_Y2
+    return __atomic_load_n(&wired_inserted, __ATOMIC_RELAXED) || y2_bluetooth_connected();
+#else
     /* 0 is disconnected, 1 and 2 are connected */
     return (hp_state == 0) ? false : true;
+#endif
 }

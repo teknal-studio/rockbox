@@ -77,6 +77,9 @@ intptr_t button_get_data(void);
 
 #ifdef HAVE_HEADPHONE_DETECTION
 bool headphones_inserted(void);
+#ifdef INNIOASIS_Y2
+bool y2_bluetooth_connected(void);
+#endif
 #endif
 #ifdef HAVE_LINEOUT_DETECTION
 bool lineout_inserted(void);

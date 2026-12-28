@@ -52,6 +52,12 @@ void audio_stop(void);
 void audio_hard_stop(void);
 void audio_pause(void);
 void audio_resume(void);
+#ifdef INNIOASIS_Y2
+int audio_y2_request_wired_pause(void);
+int audio_y2_wired_pause_id(void);
+bool audio_y2_wired_playback_resumed(void);
+int audio_y2_take_nontrack_mute(bool playback_channel);
+#endif
 void audio_next(void);
 void audio_prev(void);
 int audio_status(void);

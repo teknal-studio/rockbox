@@ -7,12 +7,21 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.media.AudioManager;
+import android.os.Handler;
+import android.os.Looper;
+
+import java.io.FileInputStream;
+import java.io.IOException;
 
 import org.rockbox.Y2VolumeController.Snapshot;
 
-/** Android 19 adapter. Broadcasts are hints to resample the music stream. */
+/** Android 19 adapter. Handle disconnects before resampling the music stream. */
 final class Y2VolumePort extends BroadcastReceiver implements Y2VolumeController.Port {
     private static final int MUSIC = AudioManager.STREAM_MUSIC;
+    // Only used to recheck an ambiguous warning if the switch is unreadable.
+    // Normal jack broadcasts and mixer transitions take effect immediately.
+    private static final long ROUTE_RECHECK_MS = 1500;
+    private final Handler handler = new Handler(Looper.getMainLooper());
     private final Context context;
     private final AudioManager audio;
     private final RockboxPCM pcm;
@@ -33,6 +42,7 @@ final class Y2VolumePort extends BroadcastReceiver implements Y2VolumeController
         actions.addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED);
         actions.addAction(BluetoothA2dp.ACTION_PLAYING_STATE_CHANGED);
         actions.addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+        controller.headset(audio.isWiredHeadsetOn() ? 1 : 0, true);
         context.registerReceiver(this, actions);
         controller.start(new Snapshot(prefs.getString("route", ""),
                 prefs.getInt("index", -1), prefs.getInt("max", -1),
@@ -42,11 +52,39 @@ final class Y2VolumePort extends BroadcastReceiver implements Y2VolumeController
 
     void close() {
         controller.close();
+        handler.removeCallbacksAndMessages(null);
         context.unregisterReceiver(this);
     }
 
     public void onReceive(Context context, Intent intent) {
+        if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction()))
+            controller.becomingNoisy();
+        else if (Intent.ACTION_HEADSET_PLUG.equals(intent.getAction()))
+            controller.headset(intent.getIntExtra("state", -1), isInitialStickyBroadcast());
         controller.observed();
+    }
+
+    public int requestWiredPause() {
+        return pcm.requestWiredPause();
+    }
+
+    public int jackState() {
+        // The legacy h2w switch distinguishes a real pull from a late
+        // warning while AudioManager may still report the wired route.
+        try (FileInputStream state = new FileInputStream("/sys/class/switch/h2w/state")) {
+            switch (state.read()) {
+                case '0': return 0;
+                case '1': // Headset with mic
+                case '2': return 1;
+            }
+        } catch (IOException | SecurityException unavailable) {
+            // Some firmware exposes only Android's route and jack broadcasts.
+        }
+        return -1;
+    }
+
+    public void scheduleRouteCheck(Runnable check) {
+        handler.postDelayed(check, ROUTE_RECHECK_MS);
     }
 
     private boolean muted() {

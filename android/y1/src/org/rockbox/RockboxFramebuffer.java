@@ -82,7 +82,7 @@ public class RockboxFramebuffer extends SurfaceView
      * the media keys above. A Y2 ROM can map them in its key layout, which
      * also lets them reach the media button receiver with the screen off.
      * This translation covers a ROM that doesn't. */
-    static final boolean IS_Y2 = "Y2".equals(android.os.Build.DEVICE);
+    public static final boolean IS_Y2 = "Y2".equals(android.os.Build.DEVICE);
 
     static int translateKey(int keyCode) {
         if (!IS_Y2)

@@ -29,6 +29,9 @@ final class Y2VolumeController {
         Snapshot read();
         void write(int index);
         void stereo(float left, float right);
+        int jackState(); // 1 inserted, 0 removed, -1 unavailable
+        void scheduleRouteCheck(Runnable check);
+        int requestWiredPause();
         void publish(int value, boolean initial);
         void save(Snapshot snapshot);
     }
@@ -40,6 +43,9 @@ final class Y2VolumeController {
     private Snapshot beforeMute;
     private float left = 1, right = 1;
     private boolean silent, closed, returningVolume;
+    private boolean wired, removedBefore;
+    private Runnable pendingWarning;
+    private volatile int wiredPauseId;
 
     Y2VolumeController(Port port) {
         this.port = port;
@@ -76,7 +82,79 @@ final class Y2VolumeController {
             reconcile(now);
     }
 
+    // Consume the wired edge even on a warning-only pull. A new insertion
+    // must rearm the jack even if the mixer never reported speaker.
+    synchronized void headset(int state, boolean initial) {
+        if (closed || (state != 0 && state != 1)) return;
+        if (initial || confirmed == null || state == 1)
+            wired = state == 1;
+        else if (wired)
+            removeWired(false);
+    }
+
+    synchronized void becomingNoisy() {
+        if (!closed && wired && confirmed != null && !"a2dp".equals(confirmed.route))
+            removeWired(true);
+    }
+
+    private void removeWired(boolean warning) {
+        port.stereo(0, 0);
+        // Android doesn't identify the pull. After reinsertion even a
+        // duplicate from the previous pull looks like a new warning. Mute
+        // before checking the switch, which can lead the mixer route.
+        if (warning && removedBefore) {
+            int state = port.jackState();
+            if (state == 1) {
+                // Reconcile any speaker transition before restoring gain.
+                observed();
+                pendingWarning = null;
+                apply();
+                return;
+            }
+            if (state < 0) {
+                // Keep silence through mixer updates until a jack/route
+                // edge confirms removal or the route settles still wired.
+                pendingWarning = new Runnable() {
+                    public void run() { checkWarning(this); }
+                };
+                port.scheduleRouteCheck(pendingWarning);
+                return;
+            }
+        }
+        wired = false;
+        removedBefore = true;
+        pendingWarning = null;
+        int id = port.requestWiredPause();
+        if (id != 0) wiredPauseId = id;
+        else apply(); // Inactive. Preserve any earlier mute until playback resumes.
+    }
+
+    private synchronized void checkWarning(Runnable check) {
+        if (closed || pendingWarning != check) return;
+        observed();
+        if (pendingWarning != check) return; // Confirmed by the route change.
+        if (port.jackState() == 0 || "speaker".equals(confirmed.route)) {
+            removeWired(false);
+        } else {
+            pendingWarning = null;
+            apply();
+        }
+    }
+
+    int wiredPauseId() {
+        return wiredPauseId;
+    }
+
+    synchronized void releaseWiredPause(int id) {
+        if (closed || id == 0 || id != wiredPauseId) return;
+        wiredPauseId = 0;
+        apply();
+    }
+
     private void reconcile(Snapshot now) {
+        // A volume notification can be the first evidence of the switch.
+        if ("wired".equals(confirmed.route) && "speaker".equals(now.route))
+            headset(0, false);
         int n = now.allowed();
         if (!confirmed.muted && now.muted)
             beforeMute = confirmed;
@@ -189,7 +267,8 @@ final class Y2VolumeController {
 
     private void apply() {
         if (closed) return;
-        float gain = silent ? 0 : Y2Volume.gain(confirmed.position, confirmed.max, confirmed.index);
+        float gain = silent || pendingWarning != null || wiredPauseId != 0 ? 0
+                : Y2Volume.gain(confirmed.position, confirmed.max, confirmed.index);
         port.stereo(left * gain, right * gain);
     }
 

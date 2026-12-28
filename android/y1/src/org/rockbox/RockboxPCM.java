@@ -88,7 +88,6 @@ public class RockboxPCM extends AudioTrack
                 chunkSize, AudioTrack.MODE_STREAM);
 
         streamer = new Streamer(chunkSize);
-        streamer.start();
         raw_data = new byte[chunkSize]; /* in shorts */
         Arrays.fill(raw_data, (byte) 0);
 
@@ -113,6 +112,7 @@ public class RockboxPCM extends AudioTrack
             setupVolumeHandler();
             postVolume(audiomanager.getStreamVolume(streamtype));
         }
+        streamer.start();
     }
 
     /**
@@ -143,6 +143,13 @@ public class RockboxPCM extends AudioTrack
                 switch(getPlayState())
                 {
                     case PLAYSTATE_PLAYING:
+                        // AudioTrack may keep running through a mixer pause.
+                        // The mixer handles a new non-track source inside nativeWrite.
+                        if (volume != null) {
+                            int id = volume.wiredPauseId();
+                            if (id != 0 && wiredPlaybackResumed())
+                                volume.releaseWiredPause(id);
+                        }
                         nativeWrite(buffer, buffer.length);
                         break;
                     case PLAYSTATE_PAUSED:
@@ -189,6 +196,21 @@ public class RockboxPCM extends AudioTrack
     }
 
     private native void postVolumeChangedEvent(int volume);
+    native int requestWiredPause();
+    private native boolean wiredPlaybackResumed();
+
+    // Called on the streamer between writes, after the mixer has discarded
+    // its old frames. Flush AudioTrack while still muted. Use the base class
+    // directly so this cannot trigger a Rockbox play command or route refresh.
+    private void startNonTrack(int id) {
+        synchronized (volume) {
+            if (id == 0 || id != volume.wiredPauseId()) return;
+            super.pause();
+            super.flush();
+            super.play();
+            volume.releaseWiredPause(id);
+        }
+    }
 
     private void postVolume(int volume)
     {
