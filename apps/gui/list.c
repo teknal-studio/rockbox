@@ -239,6 +239,11 @@ void gui_synclist_draw(struct gui_synclist *gui_list)
             list_draw(&screens[i], gui_list);
         skin_mark_dirty(i);
     }
+#ifdef INNIOASIS_Y2
+    /* An action update alone can be a cancellation poll during restore.
+     * The next post can reveal a list only once its contents are drawn. */
+    y2_boot_present();
+#endif
 }
 
 /* sets up the list so the selection is shown correctly on the screen */

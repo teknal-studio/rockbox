@@ -34,6 +34,30 @@
 extern JNIEnv* getJavaEnvironment(void);
 #endif /* _SYSTEM_WITH_JNI */
 
+#ifdef INNIOASIS_Y2
+/* Shared with Y2BootProgress. INPUT permits attaching the surface, while
+ * PRESENT permits a successfully posted player frame to end startup. */
+enum {
+    Y2_BOOT_INPUT = 1,
+    Y2_BOOT_SETTINGS = 2,
+    Y2_BOOT_DATABASE = 3,
+    Y2_BOOT_STEP = 4,
+    Y2_BOOT_PLAYLISTS = 5,
+    Y2_BOOT_AUDIO = 6,
+    Y2_BOOT_THEME = 7,
+    Y2_BOOT_DONE = 8,
+    Y2_BOOT_OPEN = 9,
+    Y2_BOOT_PRESENT = 10,
+};
+void y2_boot_event(int event, int value, int total);
+bool y2_boot_opening(void);
+bool y2_boot_present(void);
+void y2_boot_plugin(bool active);
+#ifdef _SYSTEM_WITH_JNI
+void y2_lcd_redraw(JNIEnv *env);
+#endif
+#endif
+
 #endif /* __SYSTEM_TARGET_H__ */
 
 /* facility function to check/wait for rockbox being ready, to be used

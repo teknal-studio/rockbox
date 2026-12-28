@@ -99,6 +99,61 @@ JNIEnv* getJavaEnvironment(void)
     return env;
 }
 
+#ifdef INNIOASIS_Y2
+static jmethodID boot_event;
+static pthread_t boot_thread;
+static bool opening;
+
+void y2_boot_event(int event, int value, int total)
+{
+    /* The service and env_ptr belong to this call of native main. */
+    if (!pthread_equal(pthread_self(), boot_thread))
+        return;
+    JNIEnv *env = env_ptr;
+    if ((*env)->ExceptionCheck(env))
+        return;
+    if (event == Y2_BOOT_INPUT)
+        boot_event = (*env)->GetMethodID(env, RockboxService_class,
+                                         "onY2BootEvent", "(III)V");
+    else if (!boot_event)
+        return;
+
+    if (boot_event)
+        (*env)->CallVoidMethod(env, RockboxService_instance, boot_event,
+                               event, value, total);
+    if (!boot_event || (*env)->ExceptionCheck(env))
+    {
+        /* Input is already safe. Let the activity show the normal player
+         * even if the optional progress callback failed. */
+        (*env)->ExceptionClear(env);
+        boot_event = NULL;
+        jmethodID fallback = (*env)->GetMethodID(env, RockboxService_class,
+                                                  "onY2BootUnavailable", "()V");
+        if (fallback)
+            (*env)->CallVoidMethod(env, RockboxService_instance, fallback);
+        if ((*env)->ExceptionCheck(env))
+            (*env)->ExceptionClear(env);
+        return;
+    }
+    if (event == Y2_BOOT_OPEN)
+        opening = true;
+}
+
+bool y2_boot_opening(void)
+{
+    return pthread_equal(pthread_self(), boot_thread) && opening;
+}
+
+bool y2_boot_present(void)
+{
+    if (!y2_boot_opening())
+        return false;
+    opening = false;
+    y2_boot_event(Y2_BOOT_PRESENT, 0, 0);
+    return true;
+}
+#endif
+
 /* this is the entry point of the android app initially called by jni */
 JNIEXPORT void JNICALL
 Java_org_rockbox_RockboxService_main(JNIEnv *env, jobject this)
@@ -117,6 +172,9 @@ Java_org_rockbox_RockboxService_main(JNIEnv *env, jobject this)
 
         RockboxService_instance = this;
         RockboxService_class = (*env)->GetObjectClass(env, this);
+#ifdef INNIOASIS_Y2
+        boot_thread = pthread_self();
+#endif
 
         main();
     }

@@ -622,6 +622,10 @@ static void gwps_enter_wps(bool theme_enabled)
     if (gwps->data->touchregions < 0)
         touchscreen_set_mode(TOUCHSCREEN_BUTTON);
 #endif
+#ifdef INNIOASIS_Y2
+    if (y2_boot_present())
+        skin_mark_dirty(SCREEN_MAIN);
+#endif
      /* Screen was cleared, so redraw SBS if enabled, and update screen */
     send_event(GUI_EVENT_ACTIONUPDATE, (void*)1);
 }

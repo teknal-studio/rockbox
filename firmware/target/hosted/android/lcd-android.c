@@ -19,6 +19,7 @@
  ****************************************************************************/
 
 
+#define _SYSTEM_WITH_JNI
 #include <jni.h>
 #include <string.h>
 #include "config.h"
@@ -120,30 +121,79 @@ void lcd_init_device(void)
 {
 }
 
-void lcd_update(void)
+static void update_full(JNIEnv *env)
 {
     if (display_on)
     {
-        JNIEnv e = *env_ptr;
-        jobject buffer = e->NewDirectByteBuffer(env_ptr, FBADDR(0,0),
+        JNIEnv e = *env;
+        jobject buffer = e->NewDirectByteBuffer(env, FBADDR(0,0),
                                                (jlong) FRAMEBUFFER_SIZE);
 
-        e->CallVoidMethod(env_ptr, RockboxFramebuffer_instance,
+        e->CallVoidMethod(env, RockboxFramebuffer_instance,
                                    java_lcd_update, buffer);
 
         /* check for jni exceptions that may have occurred during the call */
-        if (e->ExceptionCheck(env_ptr)) {
+        if (e->ExceptionCheck(env)) {
             DEBUGF("JNI exception in lcd_update (CallVoidMethod)\n");
-            e->ExceptionDescribe(env_ptr);
-            e->ExceptionClear(env_ptr);
+            e->ExceptionDescribe(env);
+            e->ExceptionClear(env);
         }
 
-        e->DeleteLocalRef(env_ptr, buffer);
+        e->DeleteLocalRef(env, buffer);
     }
+}
+
+#ifdef INNIOASIS_Y2
+/* surfaceChanged and the watchdog run on Java's UI thread. Use its own
+ * JNIEnv, and never treat a forced redraw as a plugin's first draw. */
+void y2_lcd_redraw(JNIEnv *env)
+{
+    update_full(env);
+}
+
+static bool startup_plugin;
+
+void y2_boot_plugin(bool active)
+{
+    startup_plugin = active && y2_boot_opening();
+}
+
+/* A plugin can post a clear before it draws its menu, or draw directly
+ * without a menu. Inspect only startup plugin posts, before the Java call.
+ * A clear restores either the backdrop or a single background colour. */
+static void y2_boot_plugin_frame(void)
+{
+    if (!startup_plugin || !y2_boot_opening())
+        return;
+    const fb_data *frame = FBADDR(0, 0);
+    const fb_data *backdrop = lcd_get_backdrop();
+    if (backdrop && !memcmp(frame, backdrop, FRAMEBUFFER_SIZE))
+        return;
+    for (size_t i = 1; i < FRAMEBUFFER_SIZE / sizeof(*frame); ++i)
+    {
+        if (frame[i] != frame[0])
+        {
+            startup_plugin = false;
+            y2_boot_present();
+            return;
+        }
+    }
+}
+#endif
+
+void lcd_update(void)
+{
+#ifdef INNIOASIS_Y2
+    y2_boot_plugin_frame();
+#endif
+    update_full(env_ptr);
 }
 
 void lcd_update_rect(int x, int y, int width, int height)
 {
+#ifdef INNIOASIS_Y2
+    y2_boot_plugin_frame();
+#endif
     if (display_on)
     {
         JNIEnv e = *env_ptr;

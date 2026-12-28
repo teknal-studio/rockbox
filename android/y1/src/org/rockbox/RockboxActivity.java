@@ -28,8 +28,10 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.ResultReceiver;
+import android.view.KeyEvent;
 import android.view.Window;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 import android.widget.Toast;
 import android.content.Context;
 import android.os.PowerManager;
@@ -39,15 +41,27 @@ import java.util.List;
 
 public class RockboxActivity extends Activity 
 {
+    private FrameLayout player;
+    private RockboxFramebuffer framebuffer;
+    private Y2BootOverlay startup;
+    private boolean resumed;
+
     /** Called when the activity is first created. */
     @Override
     public void onCreate(Bundle savedInstanceState) 
     {
-        System.loadLibrary("rockbox");
+        if (!RockboxFramebuffer.IS_Y2)
+            System.loadLibrary("rockbox");
         super.onCreate(savedInstanceState);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
                              WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        if (RockboxFramebuffer.IS_Y2) {
+            player = new FrameLayout(this);
+            startup = new Y2BootOverlay(this);
+            player.addView(startup);
+            setContentView(player);
+        }
         Intent intent = new Intent(this, RockboxService.class);
         intent.setAction(Intent.ACTION_MAIN);
         intent.putExtra("callback", new ResultReceiver(new Handler(getMainLooper())) {
@@ -66,6 +80,15 @@ public class RockboxActivity extends Activity
             @Override
             protected void onReceiveResult(final int resultCode, final Bundle resultData)
             {
+                if (startup != null) {
+                    /* The Y2 keeps one root, even across a postponed start.
+                     * Service events alone never make a frame usable. */
+                    if (resultCode == RockboxService.RESULT_SERVICE_RUNNING && resumed)
+                        setServiceActivity(true);
+                    if (resultCode == RockboxService.RESULT_ROCKBOX_EXIT)
+                        finish();
+                    return;
+                }
                 RockboxFramebuffer fb;
                 switch (resultCode) {
                     case RockboxService.RESULT_INVOKING_MAIN:
@@ -109,13 +132,52 @@ public class RockboxActivity extends Activity
     private void setServiceActivity(boolean set)
     {
         RockboxService s = RockboxService.getInstance();
-        if (s != null)
+        if (s != null && (set || s.getActivity() == this))
             s.setActivity(set ? this : null);
+    }
+
+    /* Called on the main looper after button_init, including late HOME
+     * attachment to an already running service. */
+    void attachPlayer()
+    {
+        if (!resumed || framebuffer != null || !RockboxService.nativeRunning
+                || Y2RockboxHandover.handingOver())
+            return;
+        framebuffer = new RockboxFramebuffer(this);
+        player.addView(Y2HoldOverlay.wrap(this, framebuffer), 0);
+        framebuffer.requestFocus();
+        keyLock(false);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event)
+    {
+        if (startup != null && framebuffer == null) {
+            int code = event.getKeyCode();
+            if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN)
+                    RockboxPCM.volumeKey(code == KeyEvent.KEYCODE_VOLUME_UP ? 1 : -1);
+            }
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     public void onResume()
     {
         super.onResume();
+        resumed = true;
+        if (startup != null) {
+            setVisible(true);
+            setServiceActivity(true);
+            if (framebuffer != null && RockboxService.nativeRunning
+                    && !Y2RockboxHandover.handingOver()) {
+                RockboxPCM.refreshVolume();
+                keyLock(false);
+            }
+            startup.resume();
+            return;
+        }
         RockboxFramebuffer fb = new RockboxFramebuffer(this);
         setContentView(Y2HoldOverlay.wrap(RockboxActivity.this, fb));
         fb.requestFocus();
@@ -132,11 +194,15 @@ public class RockboxActivity extends Activity
     protected void onPause() 
     {
         super.onPause();
+        resumed = false;
+        if (startup != null) startup.pause();
         /* this will cause the framebuffer's Surface to be destroyed, enabling
          * us to disable drawing */
         setVisible(false);
-        /* enable key lock */
-        keyLock(true);
+        /* Key lock clears the button queue, including a pending USB/sync exit. */
+        if (startup == null || (framebuffer != null && RockboxService.nativeRunning
+                && !Y2RockboxHandover.handingOver()))
+            keyLock(true);
     }
     
     @Override
@@ -149,6 +215,7 @@ public class RockboxActivity extends Activity
     @Override
     protected void onDestroy() 
     {
+        if (startup != null) startup.pause();
         super.onDestroy();
         setServiceActivity(false);
     }
@@ -156,6 +223,8 @@ public class RockboxActivity extends Activity
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        if (startup != null && MediaButtonReceiver.prefs == null)
+            return; /* HOME got focus before the service created the receiver */
 
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         boolean screenOn = pm.isScreenOn();

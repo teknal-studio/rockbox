@@ -39,6 +39,7 @@ import org.rockbox.Helper.RunForegroundManager;
 import org.rockbox.Helper.BrightnessController;
 import org.rockbox.Helper.ScreenTimeoutController;
 import org.rockbox.Helper.Connectivity;
+import org.rockbox.Y2BootProgress.Stage;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Service;
@@ -96,6 +97,7 @@ public class RockboxService extends Service
     private RunForegroundManager mFgRunner;
     private MediaButtonReceiver mMediaButtonReceiver;
     private ResultReceiver mResultReceiver;
+    private final Y2BootProgress boot = RockboxFramebuffer.IS_Y2 ? Y2BootProgress.SHARED : null;
     
     /* Regular checks */
     private long mLastRestartTime = 0; // Timestamp of last restart attempt
@@ -134,7 +136,8 @@ public class RockboxService extends Service
         mFgRunner = new RunForegroundManager(this);
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Wakelock");
 
-        loadConfig();
+        if (boot == null)
+            loadConfig();
         Connectivity.setContext(this);
 
         /* Y2: share storage by itself when plugged into a USB host */
@@ -237,8 +240,10 @@ public class RockboxService extends Service
          * shared over USB and while Android checks it afterwards. Wait for
          * it without blocking the main thread, so broadcasts (USB disk mode,
          * see Y2DiskMode) and the activity keep running meanwhile. */
-        if (!Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState())
-                || Y2DiskMode.holdsStart() || Y2PlaylistSync.holdsStart()) {
+        boolean mounted = Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState());
+        if (!mounted && boot != null)
+            boot.begin(Stage.WAIT);
+        if (!mounted || Y2DiskMode.holdsStart() || Y2PlaylistSync.holdsStart()) {
             if (!startPending) {
                 startPending = true;
                 Log.d("RockboxService", "storage not ready, start postponed");
@@ -265,6 +270,8 @@ public class RockboxService extends Service
             }
             return;
         }
+        if (boot != null)
+            boot.complete(); /* any wait for internal storage */
         final Object lock = new Object();
         /* Y2: a handover (disk mode, the playlist sync) that comes while
          * the thread below gets ready waits for it (Y2StartGate) */
@@ -273,6 +280,10 @@ public class RockboxService extends Service
         {
             public void run()
             {
+                if (boot != null) {
+                    loadConfig();
+                    boot.begin(Stage.CHECK);
+                }
                 // Disable com.innioasis.y1 if it is still enabled after switching back to Rockbox
                 new Thread(new Runnable() {
                     public void run() {
@@ -315,7 +326,12 @@ public class RockboxService extends Service
 
                 /* load library before unzipping which may take a while
                  * but at least tell if unzipping is going to be done before*/
-                synchronized (lock) {
+                if (boot != null) {
+                    boot.complete();
+                    boot.begin(Stage.LOAD);
+                    System.loadLibrary("rockbox");
+                    boot.complete();
+                } else synchronized (lock) {
                     Bundle bdata = new Bundle();
                     bdata.putBoolean("unzip", doExtract);
                     System.loadLibrary("rockbox");
@@ -325,64 +341,78 @@ public class RockboxService extends Service
 
                 if (doExtract)
                 {
+                    if (boot != null) boot.begin(Stage.UNPACK);
                     Log.d("RockboxService", "extracting resources to /sdcard/.rockbox");
-                    try
-                    {
-                        Bundle progressData = new Bundle();
-                        byte data[] = new byte[BUFFER];
-                        ZipFile zipfile = new ZipFile(libMisc);
-                        Enumeration<? extends ZipEntry> e = zipfile.entries();
-                        progressData.putInt("max", zipfile.size());
-
-                        while(e.hasMoreElements())
+                    try {
+                        try (ZipFile zipfile = new ZipFile(libMisc))
                         {
-                           ZipEntry entry = (ZipEntry) e.nextElement();
-                           File file;
-                           /* strip off /sdcard/.rockbox when extracting */
-                           String fileName = entry.getName();
-                           int slashIndex = fileName.indexOf('/', 1);
-                           /* Entries are "sdcard/.rockbox/...". Rockbox reads its
-                            * files from /sdcard/.rockbox, so every unzip, not just
-                            * the first, goes there. */
-                           file = new File("/sdcard" + fileName.substring(slashIndex));
+                            byte data[] = new byte[BUFFER];
+                            Enumeration<? extends ZipEntry> e = zipfile.entries();
+                            int total = zipfile.size(), processed = 0;
+                            if (boot != null) boot.count(0, total);
 
-                           if (!entry.isDirectory())
-                           {
-                               /* Create the parent folders if necessary */
-                               File folder = new File(file.getParent());
-                               if (!folder.exists())
-                                   folder.mkdirs();
+                            while(e.hasMoreElements())
+                            {
+                               ZipEntry entry = (ZipEntry) e.nextElement();
+                               File file;
+                               /* strip off /sdcard/.rockbox when extracting */
+                               String fileName = entry.getName();
+                               int slashIndex = fileName.indexOf('/', 1);
+                               /* Entries are "sdcard/.rockbox/...". Rockbox reads its
+                                * files from /sdcard/.rockbox, so every unzip, not just
+                                * the first, goes there. */
+                               file = new File("/sdcard" + fileName.substring(slashIndex));
 
-                               /* Extract file */
-                               BufferedInputStream is = new BufferedInputStream(zipfile.getInputStream(entry), BUFFER);
-                               FileOutputStream fos = new FileOutputStream(file);
-                               BufferedOutputStream dest = new BufferedOutputStream(fos, BUFFER);
+                               if (!entry.isDirectory())
+                               {
+                                   /* Create the parent folders if necessary */
+                                   File folder = new File(file.getParent());
+                                   if (!folder.exists())
+                                       folder.mkdirs();
 
-                               int count;
-                               while ((count = is.read(data, 0, BUFFER)) != -1)
-                                  dest.write(data, 0, count);
+                                   /* Extract file */
+                                   BufferedInputStream is = new BufferedInputStream(zipfile.getInputStream(entry), BUFFER);
+                                   FileOutputStream fos = new FileOutputStream(file);
+                                   BufferedOutputStream dest = new BufferedOutputStream(fos, BUFFER);
 
-                               dest.flush();
-                               dest.close();
-                               is.close();
-                           }
+                                   int count;
+                                   while ((count = is.read(data, 0, BUFFER)) != -1)
+                                      dest.write(data, 0, count);
 
-                           progressData.putInt("value", progressData.getInt("value", 0) + 1);
-                           putResult(RESULT_LIB_LOAD_PROGRESS, progressData);
+                                   dest.flush();
+                                   dest.close();
+                                   is.close();
+                               }
+
+                               processed++;
+                               if (boot != null) {
+                                   boot.count(processed, total);
+                               } else {
+                                   Bundle progressData = new Bundle();
+                                   progressData.putInt("max", total);
+                                   progressData.putInt("value", processed);
+                                   putResult(RESULT_LIB_LOAD_PROGRESS, progressData);
+                               }
+                            }
                         }
                         writeText(stampFile, stamp + "\n", false);
+                        if (boot != null) boot.complete();
                     } catch(Exception e) {
                         Log.d("RockboxService", "Exception when unzipping", e);
-                        Bundle bundle = new Bundle();
-                        e.printStackTrace();
-                        bundle.putString("error", getString(R.string.error_extraction));
-                        putResult(RESULT_ERROR_OCCURED, bundle);
+                        if (boot != null) {
+                            boot.fail();
+                        } else {
+                            Bundle bundle = new Bundle();
+                            bundle.putString("error", getString(R.string.error_extraction));
+                            putResult(RESULT_ERROR_OCCURED, bundle);
+                        }
                     }
                 }
 
                 /* Generate default config if none exists yet */
                 File rockboxConfig = new File(rockboxSdDirPath + "config.cfg");
                 if (!rockboxConfig.exists()) {
+                    if (boot != null) boot.begin(Stage.DEFAULTS);
                     File rbDir = new File(rockboxConfig.getParent());
                     if (!rbDir.exists())
                         rbDir.mkdirs();
@@ -409,7 +439,9 @@ public class RockboxService extends Service
                         File defaults = new File(rockboxSdDirPath, "defaults.cfg");
                         if (defaults.exists())
                             writeText(rockboxConfig, readText(defaults), true);
+                        if (boot != null) boot.complete();
                     } catch(Exception e) {
+                        if (boot != null) boot.fail();
                         Log.d("RockboxService", "Exception when writing default config", e);
                     }
                 }
@@ -421,6 +453,7 @@ public class RockboxService extends Service
                  * it: don't start Rockbox on it; the handover goes ahead
                  * and then ends the process */
                 if (!Y2StartGate.SHARED.claimStart()) {
+                    if (boot != null) boot.cancel();
                     Log.d("RockboxService", "start cancelled for a handover");
                     Y2RockboxHandover.startCancelled();
                     return;
@@ -428,6 +461,7 @@ public class RockboxService extends Service
                 nativeRunning = nativeStarted = true;
                 main();
                 nativeRunning = false;
+                if (boot != null) boot.cancel();
                 Y2StartGate.SHARED.exited();
 
                 /* Y2: it exited for disk mode or the playlist sync */
@@ -445,6 +479,12 @@ public class RockboxService extends Service
             }
         }, "Rockbox thread");
         rb.setDaemon(false);
+        /* Y2 attaches the framebuffer when native input is ready. Neither
+         * the first draw nor USB broadcasts should wait for library I/O. */
+        if (boot != null) {
+            rb.start();
+            return;
+        }
         /* wait at least until the library is loaded */
         synchronized (lock)
         {
@@ -462,6 +502,22 @@ public class RockboxService extends Service
     }
 
     private native void main();
+
+    /* Called from the Rockbox thread after button_init(). */
+    private void onY2BootEvent(int event, int value, int total)
+    {
+        if (boot == null) return;
+        boot.nativeEvent(event, value, total);
+        if (event == Y2BootProgress.Y2_BOOT_INPUT)
+            Y2RockboxHandover.inputAvailable();
+    }
+
+    private void onY2BootUnavailable()
+    {
+        if (boot == null) return;
+        boot.unavailable();
+        Y2RockboxHandover.inputAvailable();
+    }
 
     @Override
     public IBinder onBind(Intent intent)
