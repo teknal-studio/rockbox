@@ -38,6 +38,9 @@
 #include "settings.h"
 #include "tagcache.h"
 #include "tagtree.h"
+#ifdef INNIOASIS_Y2
+#include "hosted/android/y2_card.h"
+#endif
 #include "lang.h"
 #include "logf.h"
 #include "talk.h"
@@ -946,10 +949,21 @@ static void tagtree_buffer_event(unsigned short id, void *ev_data)
 
     logf("be:%s", id3->path);
 
+#ifdef INNIOASIS_Y2
+    struct y2_status current;
+    id3->tagcache_idx = id3->y2_database = 0;
+    if (y2_card_state(&current) != Y2_READY || current.mount != id3->y2_mount ||
+        !y2_card_enter(current.attempt))
+        return;
+    bool found = tagcache_find_index(&tcs, id3->path);
+    y2_card_leave(); /* a successful search retains its own reference */
+    if (!found)
+#else
     while (! tagcache_is_fully_initialized())
         yield();
 
     if (!tagcache_find_index(&tcs, id3->path))
+#endif
     {
         logf("tc stat: not found: %s", id3->path);
         return;
@@ -990,6 +1004,9 @@ static void tagtree_buffer_event(unsigned short id, void *ev_data)
 
     /* Store our tagcache index pointer. */
     id3->tagcache_idx = tcs.idx_id+1;
+#ifdef INNIOASIS_Y2
+    id3->y2_database = current.attempt;
+#endif
 
     tagcache_search_finish(&tcs);
 }
@@ -1039,9 +1056,16 @@ static void tagtree_track_finish_event(unsigned short id, void *ev_data)
         return;
     }
 
+#ifdef INNIOASIS_Y2
+    if (!y2_card_enter(id3->y2_database))
+        return;
+#endif
     long lastplayed = tagcache_increase_serial();
     if (lastplayed < 0)
     {
+#ifdef INNIOASIS_Y2
+        y2_card_leave();
+#endif
         logf("incorrect tc serial:%ld", lastplayed);
         return;
     }
@@ -1077,6 +1101,9 @@ static void tagtree_track_finish_event(unsigned short id, void *ev_data)
         logf("tagtree_track_finish_event: Save resume for %s: %lX %lX",
              str_or_empty(id3->title), elapsed, offset);
     }
+#ifdef INNIOASIS_Y2
+    y2_card_leave();
+#endif
 }
 
 int tagtree_export(void)
@@ -2047,6 +2074,19 @@ static int load_root(struct tree_context *c)
 
 int tagtree_load(struct tree_context* c)
 {
+#ifdef INNIOASIS_Y2
+    static unsigned loaded_database;
+    unsigned current = y2_card_ready();
+    if (!current)
+        return -1;
+    if (loaded_database != current)
+    {
+        loaded_database = current;
+        loaded_entries_crc = 0;
+        max_history_level = current_entry_count = current_offset = 0;
+        c->dirlevel = c->currtable = c->currextra = c->selected_item = 0;
+    }
+#endif
     logf( "%s", __func__);
 
     int count;

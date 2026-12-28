@@ -55,6 +55,9 @@
 #include "pathfuncs.h"
 #include "filetree.h"
 #include "tagtree.h"
+#ifdef INNIOASIS_Y2
+#include "hosted/android/y2_card.h"
+#endif
 #ifdef HAVE_RECORDING
 #include "recorder/recording.h"
 #endif
@@ -735,7 +738,9 @@ static int dirbrowse(void)
     char* currdir = tc.currdir; /* just a shortcut */
 #ifdef HAVE_TAGCACHE
     bool id3db = *tc.dirfilter == SHOW_ID3DB;
-
+#ifdef INNIOASIS_Y2
+    unsigned database = y2_card_ready();
+#endif
     if (id3db)
         curr_context=CONTEXT_ID3DB;
     else
@@ -769,6 +774,14 @@ static int dirbrowse(void)
         keyclick_set_callback(gui_synclist_keyclick_callback, &tree_lists);
         button = get_action(CONTEXT_TREE|ALLOW_SOFTLOCK,
                             list_do_action_timeout(&tree_lists, HZ/2));
+#ifdef INNIOASIS_Y2
+        if (id3db && (!database || database != y2_card_ready()))
+        {
+            if (button & SYS_EVENT)
+                default_event_handler(button);
+            return exit_to_new_screen(GO_TO_PREVIOUS);
+        }
+#endif
         oldbutton = button;
         gui_synclist_do_button(&tree_lists, &button);
         tc.selected_item = gui_synclist_get_sel_pos(&tree_lists);

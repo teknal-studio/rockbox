@@ -91,7 +91,14 @@
 #include "lang.h"
 #include "eeprom_settings.h"
 #endif
+#if defined(INNIOASIS_Y2) && !defined(__PCTOOL__)
+#define Y2_DATABASE
+#include "hosted/android/y2_card.h"
+static bool y2_write_failed, y2_committed;
+#define USR_CANCEL (y2_write_failed || y2_card_cancelled())
+#else
 #define USR_CANCEL false
+#endif
 #else/*!defined(PLUGIN)*/
 #define USR_CANCEL (tc_stat.commit_delayed == true)
 #endif /*!defined(PLUGIN)*/
@@ -191,7 +198,7 @@ static long tempbufidx;   /* Current location in buffer. */
 static size_t tempbuf_size; /* Buffer size (TEMPBUF_SIZE). */
 static long tempbuf_left; /* Buffer space left. */
 static long tempbuf_pos;
-#ifndef __PCTOOL__
+#if !defined(__PCTOOL__) && !defined(Y2_DATABASE)
 static int tempbuf_handle;
 #endif
 
@@ -470,6 +477,19 @@ static void swap_tagcache_header(struct tagcache_header *buf) { (void)buf; }
 static void swap_master_header(struct master_header *buf) { (void)buf; }
 #endif
 
+#ifdef Y2_DATABASE
+#define db_write y2_write
+static ssize_t y2_write(int fd, const void *data, size_t size)
+{
+    ssize_t n = write(fd, data, size);
+    if (n != (ssize_t)size)
+        y2_write_failed = true;
+    return n;
+}
+#else
+#define db_write write
+#endif
+
 static ssize_t read_tagfile_entry(int fd, struct tagfile_entry *buf)
 {
     ssize_t ret = read(fd, buf, sizeof(*buf));
@@ -485,7 +505,7 @@ static ssize_t write_tagfile_entry(int fd, struct tagfile_entry *buf)
 
     swap_tagfile_entry(&e);
 
-    return write(fd, &e, sizeof(e));
+    return db_write(fd, &e, sizeof(e));
 }
 
 enum e_read_errors {
@@ -532,7 +552,7 @@ static ssize_t write_index_entries(int fd, struct index_entry *buf, size_t count
         struct index_entry e = *buf++;
         swap_index_entry(&e);
 
-        ssize_t rc = write(fd, &e, sizeof(e));
+        ssize_t rc = db_write(fd, &e, sizeof(e));
         if (rc < 0)
             return rc;
         ret += rc;
@@ -557,7 +577,7 @@ static ssize_t write_tagcache_header(int fd, struct tagcache_header *buf)
 {
     struct tagcache_header e = *buf;
     swap_tagcache_header(&e);
-    return write(fd, &e, sizeof(e));
+    return db_write(fd, &e, sizeof(e));
 }
 
 static ssize_t read_master_header(int fd, struct master_header *buf)
@@ -573,7 +593,7 @@ static ssize_t write_master_header(int fd, struct master_header *buf)
 {
     struct master_header e = *buf;
     swap_master_header(&e);
-    return write(fd, &e, sizeof(e));
+    return db_write(fd, &e, sizeof(e));
 }
 
 /*
@@ -778,8 +798,12 @@ static void allocate_tempbuf(void)
     size_t size;
     tempbuf_size = 0;
 
-#ifdef __PCTOOL__
+#if defined(__PCTOOL__) || defined(Y2_DATABASE)
+#ifdef Y2_DATABASE
+    size = 16u * 1024 * 1024;
+#else
     size = 32*1024*1024;
+#endif
     tempbuf = malloc(size);
     if (tempbuf)
         tempbuf_size = size;
@@ -801,7 +825,7 @@ static void free_tempbuf(void)
     if (tempbuf_size == 0)
         return ;
 
-#ifdef __PCTOOL__
+#if defined(__PCTOOL__) || defined(Y2_DATABASE)
     free(tempbuf);
 #else
     tempbuf_handle = core_free(tempbuf_handle);
@@ -987,7 +1011,22 @@ static int find_index(const char *filename)
     return idx_id;
 }
 
+#ifdef Y2_DATABASE
+static bool find_current_index(struct tagcache_search *tcs, const char *filename);
+
 bool tagcache_find_index(struct tagcache_search *tcs, const char *filename)
+{
+    if (!y2_card_enter(y2_card_ready()))
+        return false;
+    bool found = find_current_index(tcs, filename);
+    y2_card_leave();
+    return found;
+}
+
+static bool find_current_index(struct tagcache_search *tcs, const char *filename)
+#else
+bool tagcache_find_index(struct tagcache_search *tcs, const char *filename)
+#endif
 {
     /* NOTE: on ret==true you need to call tagcache_search_finish(tcs) yourself */
     int idx_id;
@@ -1772,7 +1811,26 @@ static bool build_lookup_list(struct tagcache_search *tcs)
 }
 
 
+#ifdef Y2_DATABASE
+static bool search_current_index(struct tagcache_search *tcs, int tag);
+
 bool tagcache_search(struct tagcache_search *tcs, int tag)
+{
+    if (!y2_card_enter(y2_card_ready()))
+    {
+        memset(tcs, 0, sizeof(*tcs));
+        return false;
+    }
+    if (search_current_index(tcs, tag))
+        return true;
+    y2_card_leave();
+    return false;
+}
+
+static bool search_current_index(struct tagcache_search *tcs, int tag)
+#else
+bool tagcache_search(struct tagcache_search *tcs, int tag)
+#endif
 {
     /* NOTE: call tagcache_search_finish(&tcs) when finished or BAD things may happen (TM) */
     struct tagcache_header tag_hdr;
@@ -2078,6 +2136,10 @@ bool tagcache_retrieve(struct tagcache_search *tcs, int idxid,
     struct index_entry idx;
 
     *buf = '\0';
+#ifdef Y2_DATABASE
+    if (!y2_card_ready())
+        return false;
+#endif
     if (!get_index(tcs->masterfd, idxid, &idx, true))
         return false;
 
@@ -2111,6 +2173,9 @@ void tagcache_search_finish(struct tagcache_search *tcs)
     tcs->initialized = 0;
     if (write_lock > 0)
         write_lock--;
+#ifdef Y2_DATABASE
+    y2_card_leave();
+#endif
 }
 
 #if defined(HAVE_TC_RAMCACHE) && defined(HAVE_DIRCACHE)
@@ -2213,7 +2278,7 @@ static inline void write_item(const char *item)
     int len = strlen(item) + 1;
 
     data_size += len;
-    write(cachefd, item, len);
+    db_write(cachefd, item, len);
 }
 
 static int check_if_empty(char **tag)
@@ -2339,10 +2404,20 @@ static void NO_INLINE add_tagcache(char *path, unsigned long mtime)
     /*memset(&id3, 0, sizeof(struct mp3entry)); -- get_metadata does this for us */
     memset(&entry, 0, sizeof(struct temp_file_entry));
     memset(&tracknumfix, 0, sizeof(tracknumfix));
+#ifdef Y2_DATABASE
+    errno = 0;
+#endif
     ret = get_metadata_afmt(&id3, -1, path, afmt, METADATA_EXCLUDE_ID3_PATH);
 
     if (!ret)
     {
+#ifdef Y2_DATABASE
+        /* A malformed audio file can be skipped. A lost file or device
+         * must never look like a successful shorter scan. */
+        if (errno == EIO || errno == ENODEV || errno == EACCES ||
+            errno == EMFILE || errno == ENOMEM || !file_exists(path))
+            y2_write_failed = true;
+#endif
         logf("get_metadata failed: %s", path);
         DB_LOG("error", "get_metadata failed");
         return ;
@@ -2396,7 +2471,7 @@ static void NO_INLINE add_tagcache(char *path, unsigned long mtime)
     entry.data_length = offset;
 
     /* Write the header */
-    write(cachefd, &entry, sizeof(struct temp_file_entry));
+    db_write(cachefd, &entry, sizeof(struct temp_file_entry));
 
     /* And tags also... Correct order is critical */
     write_item(path);
@@ -2424,6 +2499,11 @@ static void NO_INLINE add_tagcache(char *path, unsigned long mtime)
         write_item(id3.title);
     }
 
+#ifdef Y2_DATABASE
+    if (USR_CANCEL)
+        return;
+    y2_card_progress(total_entry_count + 1, 0, 0);
+#endif
     total_entry_count++;
 
     #undef ADD_TAG
@@ -2535,6 +2615,10 @@ static int tempbuf_sort(int fd)
     {
         struct tempbuf_id_list *idlist;
 
+#ifdef Y2_DATABASE
+        if (USR_CANCEL)
+            return -1;
+#endif
         if (!lookup[i])
             continue;
 
@@ -2603,7 +2687,7 @@ static int tempbuf_sort(int fd)
 
         /* Write some padding. */
         if (fe.tag_length - length > 0)
-            write(fd, "XXXXXXXX", fe.tag_length - length);
+            db_write(fd, "XXXXXXXX", fe.tag_length - length);
     }
 
     return i;
@@ -2943,6 +3027,15 @@ static int build_index(int index_type, struct tagcache_header *h, int tmpfd)
      * and for new tags:
      *     new_seek = tempbuf_find_location(idx);
      */
+#ifdef Y2_DATABASE
+    if (commit_entry_count <= 0 || lookup_buffer_depth <= 0 ||
+        (size_t)commit_entry_count > tempbuf_size / sizeof(struct tempbuf_searchidx) ||
+        (size_t)lookup_buffer_depth > (tempbuf_size - tempbuf_pos) / sizeof(void *))
+    {
+        if (fd >= 0) close(fd);
+        return -1;
+    }
+#endif
     lookup = (struct tempbuf_searchidx **)&tempbuf[tempbuf_pos];
     tempbuf_pos += lookup_buffer_depth * sizeof(void **);
     memset(lookup, 0, lookup_buffer_depth * sizeof(void **));
@@ -3175,8 +3268,16 @@ static int build_index(int index_type, struct tagcache_header *h, int tmpfd)
         ftruncate(fd, lseek(fd, 0, SEEK_CUR));
 
         i = tempbuf_sort(fd);
+#ifdef Y2_DATABASE
+        if (i < 0)
+        {
+            error = true;
+            goto error_exit;
+        }
+#else
         if (i < 0)
             goto error_exit;
+#endif
         logf("sorted %d tags", i);
 
         /**
@@ -3309,7 +3410,7 @@ static int build_index(int index_type, struct tagcache_header *h, int tmpfd)
                 fe.tag_length = entry.tag_length[index_type];
                 fe.idx_id = tcmh.tch.entry_count + i + j;
                 write_tagfile_entry(fd, &fe);
-                write(fd, build_idx_buf, fe.tag_length);
+                db_write(fd, build_idx_buf, fe.tag_length);
                 tempbufidx++;
 
                 /* Skip to next. */
@@ -3492,6 +3593,9 @@ static bool commit(void)
             continue;
 
         tc_stat.commit_step++;
+#ifdef Y2_DATABASE
+        y2_card_progress(total_entry_count, tc_stat.commit_step, tagcache_get_max_commit_step());
+#endif
         ret = build_index(i, &tch, tmpfd);
         if (ret <= 0)
         {
@@ -3506,7 +3610,11 @@ static bool commit(void)
         do_timed_yield();
     }
 
+#ifdef Y2_DATABASE
+    if (USR_CANCEL || !build_numeric_indices(&tch, tmpfd))
+#else
     if (!build_numeric_indices(&tch, tmpfd))
+#endif
     {
         logf("Failure to commit numeric indices");
         close(tmpfd);
@@ -3643,8 +3751,15 @@ static void command_queue_sync_callback(void)
 
     mutex_lock(&command_queue_mutex);
 
+#ifdef Y2_DATABASE
+    if (COMMAND_QUEUE_IS_EMPTY)
+        goto done;
+    if ((masterfd = open_master_fd(&myhdr, true)) < 0)
+        goto done;
+#else
     if ( (masterfd = open_master_fd(&myhdr, true)) < 0)
         return;
+#endif
 
     while (command_queue_ridx != command_queue_widx)
     {
@@ -3659,7 +3774,11 @@ static void command_queue_sync_callback(void)
 
                 /* Re-open the masterfd. */
                 if ( (masterfd = open_master_fd(&myhdr, true)) < 0)
+#ifdef Y2_DATABASE
+                    goto done;
+#else
                     return;
+#endif
 
                 break;
             }
@@ -3676,6 +3795,11 @@ static void command_queue_sync_callback(void)
 
     close(masterfd);
 
+#ifdef Y2_DATABASE
+done:
+    /* Never replay a failed outgoing write against another card's slot. */
+    command_queue_ridx = command_queue_widx;
+#endif
     tc_stat.queue_length = 0;
     mutex_unlock(&command_queue_mutex);
 }
@@ -3929,7 +4053,20 @@ static int parse_changelog_line(int line_n, char *buf, void *parameters)
     return write_index(masterfd, idx_id, &idx) ? 0 : -5;
 }
 
+#ifdef Y2_DATABASE
+static bool import_current_changelog(void);
 bool tagcache_import_changelog(void)
+{
+    if (!y2_card_enter(y2_card_ready()))
+        return false;
+    bool ok = import_current_changelog();
+    y2_card_leave();
+    return ok;
+}
+static bool import_current_changelog(void)
+#else
+bool tagcache_import_changelog(void)
+#endif
 {
     struct master_header myhdr;
     struct tagcache_header tch;
@@ -4280,6 +4417,10 @@ static bool delete_entry(long idx_id)
  */
 static bool check_event_queue(void)
 {
+#ifdef Y2_DATABASE
+    if (USR_CANCEL)
+        return true;
+#endif
 #ifndef __PCTOOL__
     struct queue_event ev;
 
@@ -4682,6 +4823,7 @@ failure:
 }
 #endif /* HAVE_TC_RAMCACHE */
 
+#ifndef Y2_DATABASE
 static bool check_deleted_file_refs(bool auto_update)
 {
     int fd;
@@ -4790,6 +4932,8 @@ wend_finished:
 
     return ret;
 }
+
+#endif /* !Y2_DATABASE */
 
 /* Note that this function must not be inlined, otherwise the whole point
  * of having the code in a separate function is lost.
@@ -4946,18 +5090,40 @@ static bool check_dir(const char *dirname, int add_files)
     /* Recursively scan the dir. */
     while (!check_event_queue())
     {
+#ifdef Y2_DATABASE
+        errno = 0;
+#endif
         struct dirent *entry = readdir(dir);
         if (entry == NULL)
         {
+#ifdef Y2_DATABASE
+            success = errno == 0;
+#else
             success = true;
+#endif
             break;
         }
 
         if (is_dotdir_name(entry->d_name))
             continue;
 
+#ifdef Y2_DATABASE
+        errno = 0;
+#endif
         struct dirinfo info = dir_get_info(dir, entry);
+#ifdef Y2_DATABASE
+        /* Never add additional roots or follow links off the removable card. */
+        if (info.attribute & ATTR_LINK)
+            continue;
+        if (errno && !info.attribute && !info.mtime)
+            break;
+#endif
         size_t len = strlen(curpath);
+#ifdef Y2_DATABASE
+        /* path_append starts at the last character of curpath. */
+        if (strlen(entry->d_name) + 2 >= sizeof(curpath) - len)
+            break;
+#endif
         path_append(&curpath[len-1], PA_SEP_HARD, entry->d_name,
                     sizeof (curpath) - len);
 
@@ -4971,7 +5137,15 @@ static bool check_dir(const char *dirname, int add_files)
                 add_search_root(curpath);
             else
 #endif /* SIMULATOR */
+#ifdef Y2_DATABASE
+                if (!check_dir(curpath, add_files))
+                {
+                    str_setlen(curpath, len);
+                    break;
+                }
+#else
                 check_dir(curpath, add_files);
+#endif
         }
         else if (add_files)
         {
@@ -5047,7 +5221,7 @@ void do_tagcache_build(const char *path[])
     logf("Scanning files...");
     /* Scan for new files. */
     memset(&header, 0, sizeof(struct tagcache_header));
-    write(cachefd, &header, sizeof(struct tagcache_header));
+    db_write(cachefd, &header, sizeof(struct tagcache_header));
 
     ret = true;
 
@@ -5129,7 +5303,12 @@ void do_tagcache_build(const char *path[])
             if (dir_exists(this->path))
                 ret = check_dir(this->path, true);
             else
+            {
                 logf("Dir not found %s", this->path);
+#ifdef Y2_DATABASE
+                ret = false;
+#endif
+            }
         }
     }
     free_search_roots(&roots_ll[0]);
@@ -5140,7 +5319,7 @@ commit:
     header.datasize = data_size;
     header.entry_count = total_entry_count;
     lseek(cachefd, 0, SEEK_SET);
-    write(cachefd, &header, sizeof(struct tagcache_header));
+    db_write(cachefd, &header, sizeof(struct tagcache_header));
     close(cachefd);
 
     if (filenametag_fd >= 0)
@@ -5160,7 +5339,22 @@ commit:
 #ifdef __PCTOOL__
     allocate_tempbuf();
 #endif
+#ifdef Y2_DATABASE
+    if (USR_CANCEL)
+    {
+        cpu_boost(false);
+        return;
+    }
+    /* Hosted Android lacks the normal dircache/ramcache scratch buffers.
+     * Use the process heap instead of delaying commit until another boot. */
+    allocate_tempbuf();
+    y2_committed = tempbuf && commit() && !USR_CANCEL &&
+                   !tc_stat.commit_delayed && tc_stat.ready;
+    free_tempbuf();
+    if (y2_committed)
+#else
     if (commit())
+#endif
     {
         logf("tagcache built!");
     }
@@ -5229,6 +5423,7 @@ void tagcache_unload_ramcache(void)
 
 #ifndef __PCTOOL__
 
+#ifndef Y2_DATABASE
 /*
  * db_file_exists is noinline to minimize stack usage
  */
@@ -5240,10 +5435,60 @@ static bool NO_INLINE db_file_exists(const char* filename)
 
     return file_exists(buf);
 }
+#else
+#include "hosted/android/y2_history.h"
+
+static bool y2_build_database(const char *path, const char *previous, bool update)
+{
+    const char *roots[] = { Y2_CARD_ROOT, NULL };
+    /* No new public searches can start after the mount/attempt changed. */
+    while (write_lock || read_lock)
+    {
+        if (y2_card_cancelled())
+            return false;
+        sleep(1);
+    }
+    /* Synchronize even with an idle flush that already advanced ridx. */
+    command_queue_sync_callback();
+    tc_stat.ready = false;
+    tc_stat.commit_step = 0;
+    tc_stat.commit_delayed = false;
+    tc_stat.econ = false;
+    y2_committed = y2_write_failed = false;
+    memset(&current_tcmh, 0, sizeof(current_tcmh));
+    if (strlen(path) >= sizeof(tc_stat.db_path))
+        return false;
+    strmemccpy(tc_stat.db_path, path, sizeof(tc_stat.db_path));
+    /* Explicit Update Now uses the same isolated replacement and retains
+     * history. Never mutate the only complete slot in place. */
+    (void)update;
+    do_tagcache_build(roots);
+    if (!y2_committed || USR_CANCEL || !check_all_headers() ||
+        current_tcmh.tch.entry_count != total_entry_count ||
+        !y2_history(previous) || USR_CANCEL || !check_all_headers())
+    {
+        tc_stat.ready = false;
+        return false;
+    }
+    return true;
+}
+
+static void y2_wake_worker(void)
+{
+    queue_post(&tagcache_queue, Q_START_SCAN, 0);
+}
+#endif
 
 static void tagcache_thread(void)
 {
     struct queue_event ev;
+#ifdef Y2_DATABASE
+    /* Pending files belong to individual card slots. Never ask to apply a
+     * shared database_tmp.tcd or delay boot until a card appears. */
+    y2_card_listen(y2_wake_worker, y2_card_notify);
+    tc_stat.readyvalid = true;
+    tc_stat.initialized = true;
+#else
     bool check_done = false;
     cpu_boost(true);
     /* If the previous cache build/update was interrupted, commit
@@ -5291,8 +5536,12 @@ static void tagcache_thread(void)
         tagcache_commit_finalize();
     }
 
+#endif
     while (1)
     {
+#ifdef Y2_DATABASE
+        y2_card_work(y2_build_database);
+#endif
         run_command_queue(false);
 
         queue_wait_w_tmo(&tagcache_queue, &ev, HZ);
@@ -5303,6 +5552,7 @@ static void tagcache_thread(void)
                 tagcache_import_changelog();
                 break;
 
+#ifndef Y2_DATABASE
             case Q_REBUILD:
                 remove_files();
                 remove_db_file(TAGCACHE_FILE_TEMP);
@@ -5350,6 +5600,7 @@ static void tagcache_thread(void)
                 check_done = true;
                 break ;
 
+#endif
             case Q_STOP_SCAN:
                 break ;
 
@@ -5441,17 +5692,29 @@ void tagcache_start_scan(void)
 
 bool tagcache_update(void)
 {
+#ifdef Y2_DATABASE
+    struct y2_status s;
+    y2_card_state(&s);
+    return y2_card_request(s.mount, true);
+#else
     if (!tc_stat.ready)
         return false;
 
     queue_post(&tagcache_queue, Q_UPDATE, 0);
     return false;
+#endif
 }
 
 bool tagcache_rebuild(void)
 {
+#ifdef Y2_DATABASE
+    struct y2_status s;
+    y2_card_state(&s);
+    return y2_card_request(s.mount, false);
+#else
     queue_post(&tagcache_queue, Q_REBUILD, 0);
     return false;
+#endif
 }
 
 void tagcache_stop_scan(void)
@@ -5507,6 +5770,10 @@ bool tagcache_is_fully_initialized(void)
 }
 bool tagcache_is_usable(void)
 {
+#ifdef Y2_DATABASE
+    if (!y2_card_ready())
+        return false;
+#endif
     return tc_stat.initialized && tc_stat.ready;
 }
 #ifdef HAVE_TC_RAMCACHE

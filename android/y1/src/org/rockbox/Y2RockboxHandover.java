@@ -54,26 +54,39 @@ final class Y2RockboxHandover
      * afterExit on the main thread. */
     static void exitThen(Runnable afterExit)
     {
+        Y2CardMonitor.suspend();
+        pending = afterExit;
         switch (Y2StartGate.SHARED.handOver()) {
         case Y2StartGate.NOW:
-            afterExit.run();
+            runPending();
             return;
         case Y2StartGate.AFTER_PREPARATION:
             /* Rockbox is getting ready to start: startCancelled() runs it
              * when its start thread gets there */
             Log.d(TAG, "waiting for Rockbox's start to be cancelled");
-            pending = afterExit;
             return;
         }
-        pending = afterExit;
-        Log.d(TAG, "asking Rockbox to exit");
-        /* straight to the native side: Rockbox has claimed its start, so
-         * its brief wait for the core ends, even if nativeRunning (which
-         * the Java key wrappers check) isn't set yet */
-        RockboxFramebuffer.nativeButtonHandler(KEYCODE_EXIT, true);
-        RockboxFramebuffer.nativeButtonHandler(KEYCODE_EXIT, false);
-        main.postDelayed(timeout, EXIT_TIMEOUT_MS);
+        requestExit.run();
     }
+
+    /* Rockbox rejects SYS_REBOOT during commit. Send the one exit key and
+     * start its timeout only once the cancelled scan has closed its files. */
+    private static final Runnable requestExit = new Runnable() {
+        public void run() {
+            if (pending == null) return;
+            if (Y2CardMonitor.draining()) {
+                main.postDelayed(this, 50);
+                return;
+            }
+            Log.d(TAG, "asking Rockbox to exit");
+            /* straight to the native side: Rockbox has claimed its start, so
+             * its brief wait for the core ends, even if nativeRunning (which
+             * the Java key wrappers check) isn't set yet */
+            RockboxFramebuffer.nativeButtonHandler(KEYCODE_EXIT, true);
+            RockboxFramebuffer.nativeButtonHandler(KEYCODE_EXIT, false);
+            main.postDelayed(timeout, EXIT_TIMEOUT_MS);
+        }
+    };
 
     /** RockboxService: Rockbox's main() returned because exitThen asked,
      * so the service must stay up (its onDestroy ends the process, and the
@@ -96,9 +109,19 @@ final class Y2RockboxHandover
         });
     }
 
+    private static final Runnable drained = new Runnable() {
+        public void run() { runPending(); }
+    };
+
     private static void runPending()
     {
+        main.removeCallbacks(requestExit);
         main.removeCallbacks(timeout);
+        main.removeCallbacks(drained);
+        if (pending != null && Y2CardMonitor.draining()) {
+            main.postDelayed(drained, 50);
+            return;
+        }
         Runnable r = pending;
         pending = null;
         if (r != null)

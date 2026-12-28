@@ -151,6 +151,7 @@ final class Y2PlaylistSync
             /* a USB host plugged in during the sync waited for it; a
              * fresh process shares by itself */
             Y2DiskMode.retryShare();
+            Y2CardMonitor.recheck();
         }
     }
 }

@@ -143,6 +143,7 @@ public class RockboxService extends Service
             /* keep the Playlists menu in step with the card's rekordbox
              * export (before Rockbox's start, which it may hold) */
             Y2PlaylistSync.start(this);
+            Y2CardMonitor.start(this);
         }
     }
 
@@ -426,6 +427,8 @@ public class RockboxService extends Service
                     return;
                 }
                 nativeRunning = nativeStarted = true;
+                if ("Y2".equals(android.os.Build.DEVICE))
+                    Y2CardMonitor.libraryLoaded();
                 main();
                 nativeRunning = false;
                 Y2StartGate.SHARED.exited();
@@ -482,6 +485,7 @@ public class RockboxService extends Service
     @Override
     public void onDestroy()
     {
+        Y2CardMonitor.stop(this);
         super.onDestroy();
         /* Don't unregister so we can receive them (and startup the service)
          * after idle power-off. Hopefully it's OK if mMediaButtonReceiver is

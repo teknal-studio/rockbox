@@ -77,8 +77,12 @@ enum clause { clause_none, clause_is, clause_is_not, clause_gt, clause_gteq,
     clause_logical_or };
 
 struct tagcache_stat {
+#ifdef INNIOASIS_Y2
+    char db_path[192]; /* private app directory, card ID and slot */
+#else
     char db_path[MAX_PATHNAME+1];  /* Path to DB root directory */
 
+#endif
     bool initialized;        /* Is tagcache currently busy? */
     bool readyvalid;         /* Has tagcache ready status been ascertained */
     bool ready;              /* Is tagcache ready to be used? */

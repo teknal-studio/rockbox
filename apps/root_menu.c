@@ -69,6 +69,9 @@
 #ifdef HAVE_TAGCACHE
 #include "tagcache.h"
 #include "tagtree.h"
+#ifdef INNIOASIS_Y2
+#include "hosted/android/y2_card.h"
+#endif
 #endif
 #include "language.h"
 #include "plugin.h"
@@ -174,6 +177,20 @@ static int browser(void* param)
         break;
 #ifdef HAVE_TAGCACHE
         case GO_TO_DBBROWSER:
+#ifdef INNIOASIS_Y2
+            if (!tagcache_is_usable())
+            {
+                if (!y2_card_show() && y2_card_prompt())
+                    y2_card_confirm();
+                return GO_TO_PREVIOUS;
+            }
+            static unsigned last_database;
+            if (last_database != y2_card_ready())
+            {
+                last_database = y2_card_ready();
+                last_db_dirlevel = last_db_selection = 0;
+            }
+#else
             if (!tagcache_is_usable())
             {
                 bool reinit_attempted = false;
@@ -279,6 +296,7 @@ static int browser(void* param)
             }
             if (!tagcache_is_usable())
                 return GO_TO_PREVIOUS;
+#endif
             if (!tagtree_ready())
             {
                 splashf(HZ*3, "%s\n%s", str(LANG_FILE_NOT_FOUND),
@@ -300,7 +318,19 @@ static int browser(void* param)
         .root = folder,
     };
 
+#ifdef INNIOASIS_Y2
+    unsigned database = y2_card_ready();
+    if (filter == SHOW_ID3DB && !y2_card_enter(database))
+        ret_val = GO_TO_PREVIOUS;
+    else
+    {
+        ret_val = rockbox_browse(&browse);
+        if (filter == SHOW_ID3DB)
+            y2_card_leave();
+    }
+#else
     ret_val = rockbox_browse(&browse);
+#endif
 
     if (ret_val == GO_TO_WPS
         || ret_val == GO_TO_PREVIOUS_MUSIC

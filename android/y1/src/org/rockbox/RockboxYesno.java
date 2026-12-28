@@ -31,6 +31,14 @@ import android.util.Log;
 
 public class RockboxYesno
 {
+    private static AlertDialog cardPrompt;
+
+    static void dismissCardPrompt()
+    {
+        if (cardPrompt != null)
+            cardPrompt.dismiss();
+    }
+
     private class Listener implements DialogInterface.OnClickListener, DialogInterface.OnDismissListener
     {
         /* default to "No" if onClick isn't called at all */
@@ -53,11 +61,19 @@ public class RockboxYesno
         public void onDismiss(DialogInterface dialog)
         {
             MediaButtonReceiver.setDpadMode(0);
+            if (dialog == cardPrompt)
+                cardPrompt = null;
             put_result(result);
         }
     }
     
     private void yesno_display(final String text, final String yes, final String no)
+    {
+        yesno_display(text, yes, no, 0);
+    }
+
+    private void yesno_display(final String text, final String yes, final String no,
+                               final long mount)
     {
         final Activity c = RockboxService.getInstance().getActivity();
         
@@ -65,15 +81,21 @@ public class RockboxYesno
         c.runOnUiThread(new Runnable() {
             public void run()
             {
+                if (mount != 0 && !Y2CardMonitor.isCurrent(mount)) {
+                    put_result(false);
+                    return;
+                }
                 Listener l = new Listener();
-                new AlertDialog.Builder(c)
+                AlertDialog dialog = new AlertDialog.Builder(c)
                 .setTitle(R.string.YesNoTitle)
                 .setIcon(R.drawable.icon)
                 .setMessage(text)
                 .setPositiveButton(yes, l)
                 .setNegativeButton(no, l)
-                .show()
-                .setOnDismissListener(l);
+                .show();
+                dialog.setOnDismissListener(l);
+                if (mount != 0)
+                    cardPrompt = dialog;
             }
         });
     }
