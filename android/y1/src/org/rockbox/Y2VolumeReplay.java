@@ -123,7 +123,13 @@ final class Y2VolumeReplay implements Y2VolumeController.Port {
                 case "recheck": checks.remove().run(); break;
                 case "noisy": controller.becomingNoisy(); controller.observed(); break;
                 case "bluetooth": route = "a2dp"; controller.observed(); break;
-                case "speaker": route = "speaker"; index = value; controller.observed(); break;
+                case "a2dp":
+                case "speaker":
+                    route = event[0];
+                    index = value;
+                    if (event.length > 2) muted = Integer.parseInt(event[2]) != 0;
+                    controller.routeChanged();
+                    break;
                 case "inactive": inactive = true; break;
                 case "pressed": protectedId = 0; break;
                 case "play":
