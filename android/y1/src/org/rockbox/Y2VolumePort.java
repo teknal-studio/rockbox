@@ -1,6 +1,7 @@
 package org.rockbox;
 
 import android.bluetooth.BluetoothA2dp;
+import android.bluetooth.BluetoothProfile;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -18,8 +19,8 @@ import org.rockbox.Y2VolumeController.Snapshot;
 /** Android 19 adapter. Handle disconnects before resampling the music stream. */
 final class Y2VolumePort extends BroadcastReceiver implements Y2VolumeController.Port {
     private static final int MUSIC = AudioManager.STREAM_MUSIC;
-    // Only used to recheck an ambiguous warning if the switch is unreadable.
-    // Normal jack broadcasts and mixer transitions take effect immediately.
+    // Normal broadcasts take effect immediately. Re-read once for a
+    // delayed Bluetooth route or an ambiguous wired removal.
     private static final long ROUTE_RECHECK_MS = 1500;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Context context;
@@ -27,6 +28,9 @@ final class Y2VolumePort extends BroadcastReceiver implements Y2VolumeController
     private final RockboxPCM pcm;
     private final SharedPreferences prefs;
     private final Y2VolumeController controller = new Y2VolumeController(this);
+    private final Runnable checkBluetooth = new Runnable() {
+        public void run() { controller.routeChanged(); }
+    };
 
     Y2VolumePort(Context context, AudioManager audio, RockboxPCM pcm) {
         this.context = context;
@@ -57,9 +61,21 @@ final class Y2VolumePort extends BroadcastReceiver implements Y2VolumeController
     }
 
     public void onReceive(Context context, Intent intent) {
-        if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction()))
+        String action = intent.getAction();
+        if (BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED.equals(action)
+                || BluetoothA2dp.ACTION_PLAYING_STATE_CHANGED.equals(action)) {
+            // The profile can notify us before AudioManager switches the
+            // music stream. Never carry a pending check past disconnect.
+            handler.removeCallbacks(checkBluetooth);
+            controller.routeChanged();
+            int state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1);
+            if (state == BluetoothProfile.STATE_CONNECTED || state == BluetoothA2dp.STATE_PLAYING)
+                handler.postDelayed(checkBluetooth, ROUTE_RECHECK_MS);
+            return;
+        }
+        if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(action))
             controller.becomingNoisy();
-        else if (Intent.ACTION_HEADSET_PLUG.equals(intent.getAction()))
+        else if (Intent.ACTION_HEADSET_PLUG.equals(action))
             controller.headset(intent.getIntExtra("state", -1), isInitialStickyBroadcast());
         controller.observed();
     }

@@ -41,6 +41,7 @@ final class Y2VolumeController {
     // broadcast payload: several writes may have completed since it was sent.
     private Snapshot confirmed;
     private Snapshot beforeMute;
+    private int a2dpCeiling = -1;
     private float left = 1, right = 1;
     private boolean silent, closed, returningVolume;
     private boolean wired, removedBefore;
@@ -67,6 +68,10 @@ final class Y2VolumeController {
     private void confirm(Snapshot now, int n) {
         Snapshot old = confirmed;
         confirmed = new Snapshot(now.route, now.index, now.max, now.muted, n);
+        // Unmute may precede the Bluetooth music index. At index zero
+        // stay silent and wait for a live level or an explicit adjustment.
+        if (!now.muted && (now.index > 0 || !"a2dp".equals(now.route)))
+            a2dpCeiling = -1;
         apply();
         // A temporary system mute can mask the backing index as zero.
         // Keep the last audible context across a restart while muted.
@@ -76,10 +81,18 @@ final class Y2VolumeController {
     }
 
     synchronized void observed() {
+        observe(false);
+    }
+
+    synchronized void routeChanged() {
+        observe(true);
+    }
+
+    private void observe(boolean routeEvent) {
         if (closed || confirmed == null) return;
         Snapshot now = port.read();
         if (!now.matches(confirmed))
-            reconcile(now);
+            reconcile(now, routeEvent);
     }
 
     // Consume the wired edge even on a warning-only pull. A new insertion
@@ -151,27 +164,42 @@ final class Y2VolumeController {
         apply();
     }
 
-    private void reconcile(Snapshot now) {
+    private void reconcile(Snapshot now, boolean routeEvent) {
         // A volume notification can be the first evidence of the switch.
         if ("wired".equals(confirmed.route) && "speaker".equals(now.route))
             headset(0, false);
         int n = now.allowed();
         if (!confirmed.muted && now.muted)
             beforeMute = confirmed;
-        if (!now.route.equals(confirmed.route)) {
-            n = Math.min(n, confirmed.position);
+        boolean bluetooth = "a2dp".equals(now.route);
+        boolean changed = !now.route.equals(confirmed.route);
+        // A profile event can be the first read of the destination index,
+        // even if an earlier notification already changed the route.
+        if (changed || (routeEvent && bluetooth)) {
+            // The mixer may mute before the route changes and stay muted
+            // across a disconnect/reconnect. Remember only the level until
+            // the first unmuted read, never a different device's index.
+            if (changed && !confirmed.muted) a2dpCeiling = -1;
+            if (a2dpCeiling < 0 && (bluetooth || "a2dp".equals(confirmed.route))) {
+                Snapshot source = beforeMute != null ? beforeMute : confirmed;
+                a2dpCeiling = source.position;
+            }
+            if (a2dpCeiling < 0)
+                n = Math.min(n, confirmed.position);
             beforeMute = null;
         } else if (!now.muted && now.matches(beforeMute)) {
             // Android may report zero while muted. Restore the attenuation
             // only when the unmuted stream still matches its old context.
             n = beforeMute.position;
         }
-        if (!now.muted) beforeMute = null;
+        if (!now.muted) {
+            if (a2dpCeiling >= 0) {
+                n = Math.min(n, a2dpCeiling);
+                if (limit >= 0) n = Math.min(n, limit);
+            }
+            beforeMute = null;
+        }
         confirm(now, n);
-    }
-
-    synchronized void routeChanged() {
-        observed();
     }
 
     // PCM starts before settings_load. Keep early presses in order until
@@ -251,7 +279,7 @@ final class Y2VolumeController {
         else if (now.matches(confirmed))
             apply();
         else
-            reconcile(now);
+            reconcile(now, false);
     }
 
     synchronized void balance(float left, float right) {
