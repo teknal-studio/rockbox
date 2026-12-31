@@ -90,17 +90,10 @@ static struct y2_status state;
 static bool busy, manual, updating, known;
 static unsigned readers;
 static char root[128];
-static void (*wake)(void), (*refresh)(void);
 static int64_t running; /* worker owned */
 
-void y2_card_listen(void (*worker)(void), void (*ui)(void))
-{
-    pthread_mutex_lock(&lock);
-    wake = worker;
-    refresh = ui;
-    pthread_mutex_unlock(&lock);
-}
-
+/* Called by the Android broadcast receiver. Invalidate readers immediately,
+ * but never call the cooperative Rockbox scheduler from this thread. */
 void y2_card_mount(int64_t generation, bool mounted, const char *files)
 {
     pthread_mutex_lock(&lock);
@@ -110,13 +103,13 @@ void y2_card_mount(int64_t generation, bool mounted, const char *files)
     }
     state.mount = generation;
     known = manual = updating = false;
-    int n = snprintf(root, sizeof(root), "%s/y2-db", files);
-    state.phase = mounted && files[0] == '/' && n > 0 && n < (int)sizeof(root)
-                ? Y2_CHECKING : Y2_ABSENT;
-    void (*signal)(void) = wake;
+    state.phase = Y2_ABSENT;
+    if (mounted && files && files[0] == '/') {
+        int n = snprintf(root, sizeof(root), "%s/y2-db", files);
+        if (n > 0 && n < (int)sizeof(root))
+            state.phase = Y2_CHECKING;
+    }
     pthread_mutex_unlock(&lock);
-    if (signal)
-        signal();
 }
 
 enum y2_phase y2_card_state(struct y2_status *out)
@@ -150,10 +143,8 @@ bool y2_card_enter(unsigned attempt)
 void y2_card_leave(void)
 {
     pthread_mutex_lock(&lock);
-    void (*signal)(void) = !--readers && state.phase == Y2_CHECKING ? wake : NULL;
+    --readers;
     pthread_mutex_unlock(&lock);
-    if (signal)
-        signal();
 }
 
 bool y2_card_busy(void)
@@ -170,10 +161,9 @@ void y2_card_show(void)
     bool scanning = state.phase == Y2_SCANNING || state.phase == Y2_INDEXING;
     if (scanning)
         state.reopen++;
-    void (*notify)(void) = refresh;
     pthread_mutex_unlock(&lock);
-    if (scanning && notify)
-        notify();
+    if (scanning)
+        y2_card_notify();
 }
 
 bool y2_card_request(int64_t generation, bool update)
@@ -186,10 +176,7 @@ bool y2_card_request(int64_t generation, bool update)
         updating = update;
         state.phase = Y2_CHECKING;
     }
-    void (*signal)(void) = wake;
     pthread_mutex_unlock(&lock);
-    if (accept && signal)
-        signal();
     return accept;
 }
 
@@ -304,7 +291,6 @@ void y2_card_work(bool (*build)(const char *, const char *, bool))
     running = state.mount;
     bool requested = manual, update = updating;
     memcpy(base, root, sizeof(base));
-    void (*notify)(void) = refresh;
     pthread_mutex_unlock(&lock);
 
     int mount = identify(cid);
@@ -333,8 +319,7 @@ void y2_card_work(bool (*build)(const char *, const char *, bool))
         state.phase = Y2_FAILED;
         busy = false;
         pthread_mutex_unlock(&lock);
-        if (notify)
-            notify();
+        y2_card_notify();
         return;
     }
     /* Every mount scans. Only an existing record supplies history. */
@@ -343,8 +328,7 @@ void y2_card_work(bool (*build)(const char *, const char *, bool))
     state.tracks = state.step = state.maximum = state.reopen = 0;
     state.phase = Y2_SCANNING;
     pthread_mutex_unlock(&lock);
-    if (notify)
-        notify();
+    y2_card_notify();
 
     int slot = active == 0;
     snprintf(dest, sizeof(dest), "%s/%d", folder, slot);
@@ -368,8 +352,7 @@ void y2_card_work(bool (*build)(const char *, const char *, bool))
         state.phase = ok ? Y2_READY : Y2_FAILED;
     }
     pthread_mutex_unlock(&lock);
-    if (notify)
-        notify();
+    y2_card_notify();
     if (!ok) {
         unlink(tmp);
         clean(dest, false);

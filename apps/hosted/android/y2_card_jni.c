@@ -23,6 +23,10 @@ void y2_card_notify(void)
 JNIEXPORT void JNICALL Java_org_rockbox_Y2CardMonitor_nativeCardState(
     JNIEnv *env, jclass cls, jlong generation, jboolean mounted, jstring dir)
 {
+    if (!mounted) {
+        y2_card_mount(generation, false, NULL);
+        return;
+    }
     /* Process-lifetime reference. The app runs main only once per process. */
     if (!monitor) {
         (*env)->GetJavaVM(env, &vm);
@@ -31,7 +35,7 @@ JNIEXPORT void JNICALL Java_org_rockbox_Y2CardMonitor_nativeCardState(
     }
     const char *path = (*env)->GetStringUTFChars(env, dir, NULL);
     if (path) {
-        y2_card_mount(generation, mounted, path);
+        y2_card_mount(generation, true, path);
         (*env)->ReleaseStringUTFChars(env, dir, path);
     }
 }

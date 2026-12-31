@@ -91,8 +91,8 @@ final class Y2CardMonitor extends BroadcastReceiver {
         if (!state.change(available)) return;
         main.removeCallbacks(poll);
         main.removeCallbacks(hideFailure);
-        Y2DatabaseOverlay.render(state);
         nativeCardState(state.generation, available, filesDir);
+        Y2DatabaseOverlay.render(state);
     }
 
     /* Native threads only post. A delayed post reads today's snapshot. */

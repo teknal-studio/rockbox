@@ -23,7 +23,6 @@ struct y2_status {
 bool y2_card_id(char out[33]);
 void y2_card_mount(int64_t generation, bool mounted, const char *files);
 void y2_card_notify(void);
-void y2_card_listen(void (*wake_worker)(void), void (*wake_ui)(void));
 enum y2_phase y2_card_state(struct y2_status *out);
 unsigned y2_card_ready(void); /* published attempt, or zero */
 bool y2_card_busy(void);

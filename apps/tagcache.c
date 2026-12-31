@@ -5494,11 +5494,6 @@ static bool y2_build_database(const char *path, const char *previous, bool updat
     }
     return true;
 }
-
-static void y2_wake_worker(void)
-{
-    queue_post(&tagcache_queue, Q_START_SCAN, 0);
-}
 #endif
 
 static void tagcache_thread(void)
@@ -5507,7 +5502,6 @@ static void tagcache_thread(void)
 #ifdef Y2_DATABASE
     /* Pending files belong to individual card slots. Never ask to apply a
      * shared database_tmp.tcd or delay boot until a card appears. */
-    y2_card_listen(y2_wake_worker, y2_card_notify);
     tc_stat.readyvalid = true;
     tc_stat.initialized = true;
 #else
@@ -5566,7 +5560,14 @@ static void tagcache_thread(void)
 #endif
         run_command_queue(false);
 
+#ifdef Y2_DATABASE
+        /* Android broadcasts cannot safely post to a Rockbox queue. The
+         * hosted IRQ and queue locks do not serialize OS threads. Check
+         * the latest mount on this worker at the UI refresh interval. */
+        queue_wait_w_tmo(&tagcache_queue, &ev, HZ/5);
+#else
         queue_wait_w_tmo(&tagcache_queue, &ev, HZ);
+#endif
 
         switch (ev.id)
         {
