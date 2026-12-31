@@ -472,8 +472,10 @@ static void init(void)
 #endif
 #ifdef HAVE_TAGCACHE
 #ifdef INNIOASIS_Y2
-    /* A saved queue uses absolute names which could now refer to B. */
-    if (y2_reset_database())
+    /* Absence resets the card database even on an ordinary internal-only
+       boot. A recorded loss or replacement still ends the old session. */
+    if (y2_reset_database() &&
+        (y2_card_return_to_root() || !playlist_y2_internal_queue()))
     {
         remove(PLAYLIST_CONTROL_FILE);
         global_status.resume_index = -1;

@@ -75,6 +75,9 @@
 #include <ctype.h>
 #include "string-extra.h"
 #include "playlist.h"
+#ifdef INNIOASIS_Y2
+#include "playlist_catalog.h"
+#endif
 #include "ata_idle_notify.h"
 #include "file.h"
 #include "action.h"
@@ -3237,6 +3240,135 @@ static enum playlist_command pl_cmds_run(char cmd)
     return PLAYLIST_COMMAND_ERROR;
 }
 
+#ifdef INNIOASIS_Y2
+/* The card database and the current queue have different lifetimes. Only
+ * inspect paths under known internal roots, never probe the removable volume.
+ * An internal .m3u can itself name tracks on the card. */
+static bool y2_internal_path(const char *path)
+{
+    static const char * const roots[] = {
+        "/sdcard", "/storage/sdcard0", "/mnt/media_rw/sdcard0", "<HOME>"
+    };
+    if (y2_catalog_hidden(path))
+        return false;
+    for (unsigned i = 0; i < sizeof(roots)/sizeof(roots[0]); ++i)
+    {
+        size_t len = strlen(roots[i]);
+        if (!strncmp(path, roots[i], len) && (!path[len] || path[len] == '/'))
+            return true;
+    }
+    return false;
+}
+
+struct y2_queue_source {
+    char dir[MAX_PATH];
+    char file[MAX_PATH];
+    bool header;
+};
+
+static bool y2_internal_entry(struct y2_queue_source *source, char *line, bool control)
+{
+    if (!*line || *line == '#')
+        return true;
+
+    char *track = line;
+    if (control)
+    {
+        /* Only P, A and Q carry paths. Preserve colons in the last field. */
+        enum playlist_command cmd = source->header ? pl_cmds_run(*line)
+                                                   : pl_cmds_start(*line);
+        if (cmd == PLAYLIST_COMMAND_ERROR)
+            return false;
+        if (cmd != PLAYLIST_COMMAND_PLAYLIST && cmd != PLAYLIST_COMMAND_ADD &&
+            cmd != PLAYLIST_COMMAND_QUEUE)
+            return true;
+        char *first = strchr(line, ':');
+        char *second = first ? strchr(first + 1, ':') : NULL;
+        char *third = second ? strchr(second + 1, ':') : NULL;
+        if (!third)
+            return false;
+        track = third + 1;
+        if (cmd == PLAYLIST_COMMAND_PLAYLIST)
+        {
+            *third = '\0';
+            const char *dir = second + 1;
+            /* Rockbox opens the original header path verbatim. Never use
+             * a relative parent to establish which volume contains it. */
+            if (strlen(dir) >= sizeof(source->dir) || strstr(dir, "/../"))
+                return false;
+            path_remove_dot_segments(source->dir, dir);
+            if (*dir && strcmp(dir, "/") && !y2_internal_path(source->dir))
+                return false;
+            source->header = true;
+            if (!*track)
+                return true;
+            if (strchr(track, '/') || !strcmp(track, "..") ||
+                path_append(source->file, source->dir, track,
+                            sizeof(source->file)) >= sizeof(source->file))
+                return false;
+            return y2_internal_path(source->file);
+        }
+    }
+    char path[MAX_PATH];
+    return format_track_path(path, track, sizeof(path), source->dir, strlen(source->dir)) > 0
+        && y2_internal_path(path);
+}
+
+/* Stream both files with bounded memory. Treat an incomplete read or an
+ * oversized entry as unverified. Rockbox accepts CR, LF and CRLF. */
+static bool y2_internal_entries(struct y2_queue_source *source, bool control)
+{
+    if (y2_card_lost())
+        return false;
+    int fd = control ? open(PLAYLIST_CONTROL_FILE, O_RDONLY)
+                     : open_utf8(source->file, O_RDONLY);
+    if (fd < 0)
+        return false;
+
+    char buffer[1024], line[MAX_PATH + 32];
+    size_t used = 0;
+    bool valid = false;
+    while (!y2_card_lost())
+    {
+        ssize_t n = read(fd, buffer, sizeof(buffer));
+        if (n <= 0)
+        {
+            line[used] = '\0';
+            valid = n == 0 && source->header &&
+                    (!used || (!control && y2_internal_entry(source, line, false)));
+            break;
+        }
+        for (ssize_t i = 0; i < n; ++i)
+        {
+            char c = buffer[i];
+            if (c == '\r' || c == '\n')
+            {
+                line[used] = '\0';
+                if (!y2_internal_entry(source, line, control))
+                    goto out;
+                used = 0;
+            }
+            else if (used && line[0] == '#')
+                continue; /* extended M3U metadata can exceed MAX_PATH */
+            else if (!c || used >= sizeof(line) - 1)
+                goto out;
+            else
+                line[used++] = c;
+        }
+    }
+out:
+    close(fd);
+    return valid && !y2_card_lost();
+}
+
+bool playlist_y2_internal_queue(void)
+{
+    struct y2_queue_source source = { .header = false };
+    return y2_internal_entries(&source, true) &&
+           (!source.file[0] || y2_internal_entries(&source, false));
+}
+#endif
+
 /*
  * Restore the playlist state based on control file commands.  Called to
  * resume playback after shutdown.
@@ -3244,7 +3376,12 @@ static enum playlist_command pl_cmds_run(char cmd)
 int playlist_resume(void)
 {
 #ifdef INNIOASIS_Y2
-    if (!y2_card_present() || (y2_reset_database() && global_status.resume_index < 0))
+    if (y2_card_lost() || y2_card_return_to_root())
+        return -1;
+    /* A reset may also leave an old control file if its removal failed.
+       A fresh selection on the mounted card sets a new resume index. */
+    if ((!y2_card_present() || (y2_reset_database() && global_status.resume_index < 0))
+        && !playlist_y2_internal_queue())
         return -1;
 #endif
     char *buffer;

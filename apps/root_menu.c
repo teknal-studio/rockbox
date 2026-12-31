@@ -949,8 +949,13 @@ static void ignore_back_button_stub(bool ignore)
 static int y2_initial_screen(int screen)
 {
     if (y2_card_lost() || y2_card_return_to_root()
-        || (!y2_card_present() && screen == GO_TO_DBBROWSER)
-        || ((!y2_card_present() || y2_reset_database()) && screen == GO_TO_WPS))
+        || (!y2_card_present() && screen == GO_TO_DBBROWSER))
+        return GO_TO_ROOT;
+
+    /* A confirmed reset already cleared invalid resume indices in main.
+       While the mount is pending the old queue is still on disk. */
+    if (screen == GO_TO_WPS && !y2_card_present() && !y2_reset_database()
+        && !playlist_y2_internal_queue())
         return GO_TO_ROOT;
     return screen;
 }
