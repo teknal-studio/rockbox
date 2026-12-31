@@ -24,6 +24,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import java.io.File;
+import org.rockbox.Y2CardState.Mount;
 
 /** A native process belongs to one mount. Only a fresh process may bind
  * the next database or publish the next catalog, even after exit timeout. */
@@ -40,7 +41,7 @@ final class Y2PlaylistSync {
     private final Context ctx;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Y2CardState state;
-    private boolean checking, working, retiring, exited, recordingLoss, showing;
+    private boolean working, retiring, exited, recordingLoss, showing;
     private long workerToken;
     private boolean shared, workerTimedOut;
 
@@ -55,6 +56,7 @@ final class Y2PlaylistSync {
     static void start(Context c) {
         final Y2PlaylistSync s = instance = new Y2PlaylistSync(c);
         IntentFilter f = new IntentFilter(Intent.ACTION_MEDIA_MOUNTED);
+        f.addAction(Intent.ACTION_MEDIA_CHECKING);
         f.addAction(Intent.ACTION_MEDIA_SHARED);
         f.addAction(Intent.ACTION_MEDIA_EJECT);
         f.addAction(Intent.ACTION_MEDIA_UNMOUNTED);
@@ -66,10 +68,16 @@ final class Y2PlaylistSync {
                 String path = i.getData() == null ? null : i.getData().getPath();
                 if (Intent.ACTION_MEDIA_SHARED.equals(i.getAction())) {
                     if (CARD.equals(path) || "/storage/sdcard0".equals(path)) s.shared = true;
+                } else if (Intent.ACTION_MEDIA_CHECKING.equals(i.getAction())) {
+                    if (CARD.equals(path)) s.check();
                 } else if ("android.intent.action.UMS_DISCONNECTED".equals(i.getAction())
                         || Intent.ACTION_MEDIA_MOUNTED.equals(i.getAction())) {
                     if (path == null || CARD.equals(path) || "/storage/sdcard0".equals(path))
                         s.check();
+                } else if (Intent.ACTION_MEDIA_UNMOUNTED.equals(i.getAction())
+                        && s.state.beforeMountCheck()) {
+                    // Android can broadcast the same pre-check state we sampled.
+                    return;
                 } else if (s.state.lose(path, Y2DiskMode.sharing())) {
                     s.removed();
                 }
@@ -84,22 +92,28 @@ final class Y2PlaylistSync {
         if (retiring || Y2RockboxHandover.handingOver() || Y2DiskMode.holdsStart()
                 || !Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState())) return;
         String status = Environment.getStorageState(new File(CARD));
-        boolean present = Environment.MEDIA_MOUNTED.equals(status)
-                || Environment.MEDIA_MOUNTED_READ_ONLY.equals(status);
         if (shared) {
             // No native session ran if USB returned in this process.
             // Even a mount at the identical path needs a fresh check.
-            state.observe(Y2CardState.Mount.UNKNOWN);
+            state.observe(Mount.UNKNOWN);
             shared = false;
         }
-        boolean pending = Environment.MEDIA_CHECKING.equals(status);
-        checking = pending || Environment.MEDIA_SHARED.equals(status);
-        if (!present && (state.mounted() || !checking) && state.lose(CARD, Y2DiskMode.sharing())) {
+        Mount next;
+        if (Environment.MEDIA_MOUNTED.equals(status)
+                || Environment.MEDIA_MOUNTED_READ_ONLY.equals(status))
+            next = Mount.MOUNTED;
+        else if (Environment.MEDIA_CHECKING.equals(status)) next = Mount.CHECKING;
+        else if (Environment.MEDIA_SHARED.equals(status)) next = Mount.SHARED;
+        else if (Environment.MEDIA_UNMOUNTED.equals(status) && state.beforeMountCheck())
+            next = Mount.PENDING;
+        else next = Mount.ABSENT;
+
+        if (next != Mount.MOUNTED && (state.mounted() || next == Mount.ABSENT)
+                && state.lose(CARD, Y2DiskMode.sharing())) {
             removed();
             return;
         }
-        if (!state.observe(present ? Y2CardState.Mount.MOUNTED :
-                pending ? Y2CardState.Mount.CHECKING : Y2CardState.Mount.ABSENT)) return;
+        if (!state.observe(next)) return;
         syncing = true;
         if (Y2StartGate.SHARED.occupied()) retire();
         else prepare();
@@ -109,7 +123,6 @@ final class Y2PlaylistSync {
         boolean used = Y2StartGate.SHARED.occupied();
         if (used) RockboxService.stopForCardLoss();
         syncing = true;
-        checking = false;
         state.catalog = false;
         if (showing) Y2PlaylistSyncActivity.hide();
         showing = false;
@@ -167,14 +180,13 @@ final class Y2PlaylistSync {
         working = true;
         workerTimedOut = false;
         final long token = workerToken = state.generation();
-        final boolean defer = checking;
         new Thread(new Runnable() {
             public void run() {
                 boolean ready = false;
                 try {
                     String id = state.isCurrent(token)
                             ? Y2CardState.cardId(new File("/sys/class/mmc_host")) : null;
-                    state.prepare(id, defer);
+                    state.prepare(id);
                     if (state.isCurrent(token)) ready = sync(token, id);
                 } catch (RuntimeException e) {
                     Log.e(TAG, "card preparation failed", e);

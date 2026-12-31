@@ -466,7 +466,8 @@ public class RockboxService extends Service
                             return;
                         }
                         Y2CardState card = Y2PlaylistSync.card();
-                        initCard(card.mounted(), card.catalog, card.reset, card.returnToRoot, card.sessionOnly());
+                        initCard(card.preparedMount(), card.catalog, card.reset,
+                                card.returnToRoot, card.sessionOnly());
                         cardInitialized = true;
                     }
                 }

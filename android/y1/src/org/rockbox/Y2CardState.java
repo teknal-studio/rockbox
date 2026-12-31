@@ -29,8 +29,8 @@ final class Y2CardState {
     private long generation, prepared;
     // This lock is only for private file operations, never the receiver.
     private final Object files = new Object();
-    // CHECKING cannot serve files, but a real eject must still cancel resume.
-    enum Mount { UNKNOWN, CHECKING, MOUNTED, ABSENT }
+    // PENDING is the unmounted sample before Android starts checking the card.
+    enum Mount { UNKNOWN, SHARED, PENDING, CHECKING, MOUNTED, ABSENT }
     private Mount mount = Mount.UNKNOWN;
     private String id;
     boolean reset, returnToRoot, catalog;
@@ -42,13 +42,21 @@ final class Y2CardState {
 
     synchronized boolean observe(Mount next) {
         if (mount == next) return false;
+        // The same unavailable session can stay open throughout startup.
+        boolean stillWaiting = mount == Mount.PENDING && next == Mount.CHECKING;
         mount = next;
+        if (stillWaiting) return false;
         ++generation;
         return true;
     }
 
+    synchronized boolean beforeMountCheck() {
+        return mount == Mount.UNKNOWN || mount == Mount.SHARED || mount == Mount.PENDING;
+    }
+
     synchronized boolean lose(String path, boolean sharing) {
-        return CARD.equals(path) && !sharing && (mounted() || mount == Mount.CHECKING)
+        return CARD.equals(path) && !sharing
+                && (mounted() || mount == Mount.CHECKING || mount == Mount.PENDING)
                 && observe(Mount.ABSENT);
     }
 
@@ -59,6 +67,10 @@ final class Y2CardState {
         return mounted() && generation == token;
     }
 
+    // A new mount can race claimStart(). Only a freshly prepared session
+    // may expose that mount to native code while the old process retires.
+    synchronized boolean preparedMount() { return isCurrent(prepared); }
+
     void recordLoss() throws IOException {
         synchronized (files) {
             try { loss.createNewFile(); }
@@ -66,12 +78,16 @@ final class Y2CardState {
         }
     }
 
-    void prepare(String cardId, boolean checking) {
-        prepared = generation();
+    void prepare(String cardId) {
+        boolean defer;
+        synchronized (this) {
+            prepared = generation;
+            defer = mount != Mount.MOUNTED && mount != Mount.ABSENT;
+        }
         id = cardId;
-        String previous = line(owner);
-        returnToRoot = loss.exists() || (!checking && previous != null && !previous.equals(id));
-        reset = returnToRoot || (!checking && (id == null || !id.equals(previous)));
+        String previous = defer ? null : line(owner);
+        returnToRoot = loss.exists() || (!defer && previous != null && !previous.equals(id));
+        reset = returnToRoot || (!defer && (id == null || !id.equals(previous)));
     }
 
     // Called by the boot thread only after native cleanup, before any scan.
