@@ -42,6 +42,7 @@ final class Y2RockboxHandover
 
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static Runnable pending;
+    private static boolean waitingForInput;
 
     private static final Runnable timeout = new Runnable() {
         public void run() {
@@ -66,10 +67,30 @@ final class Y2RockboxHandover
             return;
         }
         pending = afterExit;
+        /* claimStart can precede button_init. Sending Stop in that window
+         * would wait on the main looper and stall both screens. */
+        if (!Y2BootProgress.SHARED.inputReady()) {
+            waitingForInput = true;
+            return;
+        }
+        requestExit();
+    }
+
+    static void inputAvailable()
+    {
+        main.post(new Runnable() {
+            public void run() {
+                if (waitingForInput) {
+                    waitingForInput = false;
+                    requestExit();
+                }
+            }
+        });
+    }
+
+    private static void requestExit()
+    {
         Log.d(TAG, "asking Rockbox to exit");
-        /* straight to the native side: Rockbox has claimed its start, so
-         * its brief wait for the core ends, even if nativeRunning (which
-         * the Java key wrappers check) isn't set yet */
         RockboxFramebuffer.nativeButtonHandler(KEYCODE_EXIT, true);
         RockboxFramebuffer.nativeButtonHandler(KEYCODE_EXIT, false);
         main.postDelayed(timeout, EXIT_TIMEOUT_MS);
@@ -98,6 +119,7 @@ final class Y2RockboxHandover
 
     private static void runPending()
     {
+        waitingForInput = false;
         main.removeCallbacks(timeout);
         Runnable r = pending;
         pending = null;

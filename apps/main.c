@@ -244,6 +244,9 @@ int main(void)
     /* no calls INIT_ATTR functions after this point anymore!
      * see definition of INIT_ATTR in config.h */
     CHART(">root_menu");
+#ifdef INNIOASIS_Y2
+    y2_boot_event(Y2_BOOT_OPEN, 0, 0);
+#endif
     root_menu();
 }
 
@@ -352,6 +355,9 @@ static void init_tagcache(void)
     while (!tagcache_is_initialized())
     {
         int ret = tagcache_get_commit_step();
+#ifdef INNIOASIS_Y2
+        y2_boot_event(Y2_BOOT_STEP, ret, ret > 0 ? tagcache_get_max_commit_step() : 0);
+#endif
 
         if (ret > 0)
         {
@@ -415,6 +421,9 @@ static void init(void)
     font_init();
     show_logo_boot();
     button_init();
+#ifdef INNIOASIS_Y2
+    y2_boot_event(Y2_BOOT_INPUT, 0, 0);
+#endif
     powermgmt_init();
     backlight_init();
     unicode_init();
@@ -448,23 +457,53 @@ static void init(void)
     pcm_init();
     dsp_init();
     settings_reset();
+#ifdef INNIOASIS_Y2
+    y2_boot_event(Y2_BOOT_SETTINGS, 0, 0);
+#endif
     settings_load();
     settings_apply(true);
+#ifdef INNIOASIS_Y2
+    y2_boot_event(Y2_BOOT_DONE, 0, 0);
+#endif
     init_battery_tables();
 #ifdef HAVE_DIRCACHE
     init_dircache(true);
     init_dircache(false);
 #endif
 #ifdef HAVE_TAGCACHE
+#ifdef INNIOASIS_Y2
+    y2_boot_event(Y2_BOOT_DATABASE, 0, 0);
+#endif
     init_tagcache();
+#ifdef INNIOASIS_Y2
+    y2_boot_event(Y2_BOOT_DONE, 0, 0);
+#endif
 #endif
     tree_mem_init();
     filetype_init();
+#ifdef INNIOASIS_Y2
+    y2_boot_event(Y2_BOOT_PLAYLISTS, 0, 0);
+#endif
     playlist_init();
+#ifdef INNIOASIS_Y2
+    y2_boot_event(Y2_BOOT_DONE, 0, 0);
+#endif
     shortcuts_init();
+#ifdef INNIOASIS_Y2
+    y2_boot_event(Y2_BOOT_AUDIO, 0, 0);
+#endif
     audio_init();
+#ifdef INNIOASIS_Y2
+    y2_boot_event(Y2_BOOT_DONE, 0, 0);
+#endif
     talk_announce_voice_invalid(); /* notify user w/ voice prompt if voice file invalid */
+#ifdef INNIOASIS_Y2
+    y2_boot_event(Y2_BOOT_THEME, 0, 0);
+#endif
     settings_apply_skins();
+#ifdef INNIOASIS_Y2
+    y2_boot_event(Y2_BOOT_DONE, 0, 0);
+#endif
 
 /* do USB last so prompt (if enabled) can work correctly if USB was inserted with device off,
  * also doesn't hurt that it will display the nice pretty backdrop this way too. */

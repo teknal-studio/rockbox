@@ -56,6 +56,7 @@ public class RockboxFramebuffer extends SurfaceView
 
     /* surface lifecycle states/objects */
     private final Object surfaceLock = new Object();
+    private long surfaceGeneration;
     private boolean surfaceReady = false;
     private boolean surfaceEnabled = false;
 
@@ -142,11 +143,13 @@ public class RockboxFramebuffer extends SurfaceView
 
     private void update(ByteBuffer framebuffer)
     {
+        final long token;
         /* check if surface ready before drawing */
         synchronized (surfaceLock) {
             if (!surfaceReady) {
                 return;
             }
+            token = IS_Y2 ? Y2BootProgress.SHARED.frameToken(surfaceGeneration) : 0;
         }
 
         SurfaceHolder holder = getHolder();                            
@@ -162,6 +165,7 @@ public class RockboxFramebuffer extends SurfaceView
             c.drawBitmap(btm, 0.0f, 0.0f, null);
         }
         holder.unlockCanvasAndPost(c);
+        if (token != 0) Y2BootProgress.SHARED.framePosted(token);
 
         /* last drawing (used by watchdog) */
         lastUpdateTime = System.currentTimeMillis();
@@ -169,11 +173,13 @@ public class RockboxFramebuffer extends SurfaceView
     
     private void update(ByteBuffer framebuffer, Rect dirty)
     {
+        final long token;
         /* Check if surface is ready before attempting to draw */
         synchronized (surfaceLock) {
             if (!surfaceReady) {
                 return;
             }
+            token = IS_Y2 ? Y2BootProgress.SHARED.frameToken(surfaceGeneration) : 0;
         }
 
         SurfaceHolder holder = getHolder();                            
@@ -191,6 +197,7 @@ public class RockboxFramebuffer extends SurfaceView
             c.drawBitmap(btm, dirty, dirty, null);
         }
         holder.unlockCanvasAndPost(c);
+        if (token != 0) Y2BootProgress.SHARED.framePosted(token);
 
         /* last drawing (used by watchdog) */
         lastUpdateTime = System.currentTimeMillis();
@@ -371,7 +378,7 @@ public class RockboxFramebuffer extends SurfaceView
      * key (taken, so Android doesn't act on it either). */
     public static boolean buttonHandler(int keycode, boolean state)
     {
-        if (!RockboxService.nativeRunning)
+        if (!RockboxService.nativeRunning || (IS_Y2 && !Y2BootProgress.SHARED.inputReady()))
             return true;
         return IS_Y2 ? Y2HoldOverlay.key(keycode, state)
                      : nativeButtonHandler(keycode, state);
@@ -379,7 +386,7 @@ public class RockboxFramebuffer extends SurfaceView
 
     public static boolean buttonHandlerRepeat(int keycode)
     {
-        if (!RockboxService.nativeRunning)
+        if (!RockboxService.nativeRunning || (IS_Y2 && !Y2BootProgress.SHARED.inputReady()))
             return true;
         return IS_Y2 ? Y2HoldOverlay.repeat(keycode)
                      : nativeButtonHandlerRepeat(keycode);
@@ -471,6 +478,7 @@ public class RockboxFramebuffer extends SurfaceView
         
         /* mark surface as ready for drawing */
         synchronized (surfaceLock) {
+            if (IS_Y2) surfaceGeneration = Y2BootProgress.SHARED.attachSurface();
             surfaceReady = true;
             surfaceEnabled = true;
         }
@@ -493,6 +501,7 @@ public class RockboxFramebuffer extends SurfaceView
 
         /* mark surface as not ready (prevent drawing while surface is being destroyed) */
         synchronized (surfaceLock) {
+            if (IS_Y2) Y2BootProgress.SHARED.detachSurface(surfaceGeneration);
             surfaceReady = false;
             surfaceEnabled = false;
         }

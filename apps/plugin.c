@@ -1059,8 +1059,15 @@ int plugin_load(const char* plugin, const void* parameter)
 
     plugin_check_open_close__enter();
 
+#ifdef INNIOASIS_Y2
+    /* A startup plugin may draw directly without entering get_action(). */
+    y2_boot_plugin(true);
+#endif
     int rc = p_hdr->entry_point(parameter); /* run the loaded plugin */
 
+#ifdef INNIOASIS_Y2
+    y2_boot_plugin(false);
+#endif
     /* unlock the tree and restore the dirfilter pointer */
     tree_unlock_cache(tc);
     tc->dirfilter = last_dirfilter_p;

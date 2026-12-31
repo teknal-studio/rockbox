@@ -20,6 +20,7 @@
  ****************************************************************************/
 
 
+#define _SYSTEM_WITH_JNI
 #include <jni.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -437,9 +438,13 @@ Java_org_rockbox_RockboxFramebuffer_nativeSetHold(JNIEnv *env, jclass class,
 JNIEXPORT void JNICALL
 Java_org_rockbox_RockboxFramebuffer_forceFullRedraw(JNIEnv* env, jobject thiz)
 {
-    (void)env;
     (void)thiz;
+#ifdef INNIOASIS_Y2
+    y2_lcd_redraw(env);
+#else
+    (void)env;
     lcd_update();
+#endif
 }
 
 int button_read_device(int *data)

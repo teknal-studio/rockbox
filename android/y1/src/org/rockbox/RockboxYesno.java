@@ -28,6 +28,8 @@ import android.content.DialogInterface;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.util.Log;
+import android.view.View;
+import android.view.ViewTreeObserver;
 
 public class RockboxYesno
 {
@@ -66,14 +68,33 @@ public class RockboxYesno
             public void run()
             {
                 Listener l = new Listener();
-                new AlertDialog.Builder(c)
+                final AlertDialog dialog = new AlertDialog.Builder(c)
                 .setTitle(R.string.YesNoTitle)
                 .setIcon(R.drawable.icon)
                 .setMessage(text)
                 .setPositiveButton(yes, l)
                 .setNegativeButton(no, l)
-                .show()
-                .setOnDismissListener(l);
+                .show();
+                dialog.setOnDismissListener(l);
+                /* A restored screen can ask a question before it draws a
+                 * framebuffer. On Android the prompt has its own window. */
+                if (RockboxFramebuffer.IS_Y2 && Y2BootProgress.SHARED.snapshot().visible) {
+                    final View decor = dialog.getWindow().getDecorView();
+                    decor.getViewTreeObserver().addOnDrawListener(new ViewTreeObserver.OnDrawListener() {
+                        private boolean posted;
+                        public void onDraw() {
+                            if (posted) return;
+                            posted = true;
+                            decor.post(new Runnable() {
+                                public void run() {
+                                    RockboxService service = RockboxService.getInstance();
+                                    if (dialog.isShowing() && service != null && service.getActivity() == c)
+                                        Y2BootProgress.SHARED.promptDrawn();
+                                }
+                            });
+                        }
+                    });
+                }
             }
         });
     }
