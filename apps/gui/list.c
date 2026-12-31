@@ -39,6 +39,11 @@
 #include "viewport.h"
 #include "appevents.h"
 #include "statusbar-skinned.h"
+#ifdef INNIOASIS_Y2
+#include "icons.h"
+#include "root_menu.h"
+#include "statusbar.h"
+#endif
 
 /* The minimum number of pending button events in queue before starting
  * to limit list drawing interval.
@@ -79,6 +84,25 @@ static void list_init_viewports(struct gui_synclist *list)
         {
             gui_synclist_set_viewport_defaults(list->parent[i], i);
         }
+#ifdef INNIOASIS_Y2
+        /* The theme's explicit UI viewport can overlap the built-in bar.
+         * Keep even the root list's clear operation off the indicators. */
+        if (list->data == &root_menu_ && !skin_has_file(CUSTOM_STATUSBAR, SCREEN_MAIN))
+        {
+            struct viewport *vp = list->parent[SCREEN_MAIN];
+            int top = vp->y, bottom = vp->y + vp->height;
+            enum statusbar_values bar = statusbar_position(SCREEN_MAIN);
+            if (bar == STATUSBAR_TOP)
+                top = MAX(top, STATUSBAR_HEIGHT);
+            else if (bar == STATUSBAR_BOTTOM)
+                bottom = MIN(bottom, LCD_HEIGHT - STATUSBAR_HEIGHT);
+            if (bottom > top)
+            {
+                vp->y = top;
+                vp->height = bottom - top;
+            }
+        }
+#endif
     }
     list->dirty_tick = last_dirty_tick;
 }
@@ -174,10 +198,10 @@ void gui_synclist_init(struct gui_synclist * gui_list,
         else
             gui_list->parent[i] = &parent[i];
     }
+    gui_list->data = data;
     list_init_viewports(gui_list);
     FOR_NB_SCREENS(i)
         list_init_item_height(gui_list, i);
-    gui_list->data = data;
     gui_list->scroll_all = scroll_all;
     gui_list->selected_size = selected_size;
     if (selected_size != 1)

@@ -73,6 +73,9 @@
 #include "language.h"
 #include "plugin.h"
 #include "disk.h"
+#ifdef INNIOASIS_Y2
+#include "y2_menu_title.h"
+#endif
 
 struct root_items {
     int (*function)(void* param);
@@ -523,10 +526,13 @@ MENUITEM_RETURNVALUE(shortcut_menu, ID2P(LANG_SHORTCUTS), GO_TO_SHORTCUTMENU,
 
 #ifdef INNIOASIS_Y2
 /* the Y2's main menu says what each item is (English only, not voiced) */
+static unsigned char y2_menu_title[Y2_TITLE_SIZE] = Y2_DEFAULT_TITLE;
+#define ROOT_TITLE          y2_menu_title
 #define ROOT_FILES_LABEL    "Browse Filesystem"
 #define ROOT_DB_LABEL       "Music Database"
 #define ROOT_PLUGINS_LABEL  "Rockbox Plugins"
 #else
+#define ROOT_TITLE          ID2P(LANG_ROCKBOX_TITLE)
 #define ROOT_FILES_LABEL    ID2P(LANG_DIR_BROWSER)
 #define ROOT_DB_LABEL       ID2P(LANG_TAGCACHE)
 #define ROOT_PLUGINS_LABEL  ID2P(LANG_PLUGINS)
@@ -570,7 +576,7 @@ MENUITEM_RETURNVALUE(system_menu_, ID2P(LANG_SYSTEM), GO_TO_SYSTEM_SCREEN,
 
 struct menu_item_ex root_menu_;
 static struct menu_callback_with_desc root_menu_desc = {
-        item_callback, ID2P(LANG_ROCKBOX_TITLE), Icon_Rockbox };
+        item_callback, ROOT_TITLE, Icon_Rockbox };
 
 static struct menu_table menu_table[] = {
     /* Order here represents the default ordering */
@@ -994,6 +1000,9 @@ void root_menu(void)
     int selected = 0;
     int shortcut_origin = GO_TO_ROOT;
 
+#ifdef INNIOASIS_Y2
+    y2_load_menu_title("/system/etc/y2-menu-title.txt", y2_menu_title);
+#endif
     push_current_activity(ACTIVITY_MAINMENU);
     next_screen = root_menu_setup_screens();
 
