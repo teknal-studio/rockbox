@@ -55,9 +55,9 @@ final class Y2CardState {
     }
 
     synchronized boolean lose(String path, boolean sharing) {
-        return CARD.equals(path) && !sharing
-                && (mounted() || mount == Mount.CHECKING || mount == Mount.PENDING)
-                && observe(Mount.ABSENT);
+        // The receiver filters pre-check unmounts. Confirmed absence on
+        // return from USB must still invalidate the previous owner.
+        return CARD.equals(path) && !sharing && mount != Mount.UNKNOWN && observe(Mount.ABSENT);
     }
 
     synchronized long generation() { return generation; }

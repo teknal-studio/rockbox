@@ -43,7 +43,7 @@ final class Y2PlaylistSync {
     private final Y2CardState state;
     private boolean working, retiring, exited, recordingLoss, showing;
     private long workerToken;
-    private boolean shared, workerTimedOut;
+    private boolean workerTimedOut;
 
     private Y2PlaylistSync(Context c) {
         ctx = c;
@@ -67,7 +67,12 @@ final class Y2PlaylistSync {
             @Override public void onReceive(Context x, Intent i) {
                 String path = i.getData() == null ? null : i.getData().getPath();
                 if (Intent.ACTION_MEDIA_SHARED.equals(i.getAction())) {
-                    if (CARD.equals(path) || "/storage/sdcard0".equals(path)) s.shared = true;
+                    // The cable can disconnect before either volume comes back.
+                    // Retire the old mount now, without recording a card loss.
+                    if (CARD.equals(path) || ("/storage/sdcard0".equals(path) && s.state.mounted())) {
+                        s.state.observe(Mount.SHARED);
+                        s.state.catalog = false;
+                    }
                 } else if (Intent.ACTION_MEDIA_CHECKING.equals(i.getAction())) {
                     if (CARD.equals(path)) s.check();
                 } else if ("android.intent.action.UMS_DISCONNECTED".equals(i.getAction())
@@ -92,12 +97,6 @@ final class Y2PlaylistSync {
         if (retiring || Y2RockboxHandover.handingOver() || Y2DiskMode.holdsStart()
                 || !Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState())) return;
         String status = Environment.getStorageState(new File(CARD));
-        if (shared) {
-            // No native session ran if USB returned in this process.
-            // Even a mount at the identical path needs a fresh check.
-            state.observe(Mount.UNKNOWN);
-            shared = false;
-        }
         Mount next;
         if (Environment.MEDIA_MOUNTED.equals(status)
                 || Environment.MEDIA_MOUNTED_READ_ONLY.equals(status))
@@ -108,7 +107,7 @@ final class Y2PlaylistSync {
             next = Mount.PENDING;
         else next = Mount.ABSENT;
 
-        if (next != Mount.MOUNTED && (state.mounted() || next == Mount.ABSENT)
+        if ((next == Mount.ABSENT || (state.mounted() && next == Mount.CHECKING))
                 && state.lose(CARD, Y2DiskMode.sharing())) {
             removed();
             return;
