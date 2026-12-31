@@ -599,7 +599,7 @@ static bool is_changed(const struct settings_list *setting)
     return true;
 }
 
-static bool settings_write_config(const char* filename, int options)
+static bool settings_write_config(const char* filename, int options, bool sync_file)
 {
     logf("%s\r\n", __func__);
     int i;
@@ -666,7 +666,12 @@ static bool settings_write_config(const char* filename, int options)
         cfg_to_string(setting, value, MAX_PATH);
         logf("Written: '%s: %s'\r\n",setting->cfg_name, value);
 
-        fdprintf(fd,"%s: %s\r\n",setting->cfg_name,value);
+        int written = fdprintf(fd,"%s: %s\r\n",setting->cfg_name,value);
+        if (sync_file && written != (int)(strlen(setting->cfg_name) + strlen(value) + 4))
+        {
+            close(fd);
+            return false;
+        }
     } /* for(...) */
 #ifndef __PCTOOL__
     if (options == SETTINGS_SAVE_ALL)
@@ -675,9 +680,28 @@ static bool settings_write_config(const char* filename, int options)
         open_plugin_export(fd);
     }
 #endif
-    close(fd);
-    return true;
+    if (sync_file && fsync(fd) < 0)
+    {
+        close(fd);
+        return false;
+    }
+    return close(fd) == 0;
 }
+
+#ifdef INNIOASIS_Y2
+/* APPLICATION has no forced storage-idle callback. Commit the reset
+ * before acknowledging card loss, even if we immediately restart. */
+bool y2_save_card_status(void)
+{
+    if (!settings_write_config(RESUMEFILE_TEMP, SETTINGS_SAVE_RESUMEINFO, true))
+        return false;
+#ifndef ROCKBOX_NO_TEMP_SETTINGS_FILE
+    return rename(RESUMEFILE_TEMP, RESUMEFILE) == 0;
+#else
+    return true;
+#endif
+}
+#endif
 
 static void flush_global_status_callback(void)
 {
@@ -689,7 +713,7 @@ static void flush_global_status_callback(void)
         DEBUGF("Writing system_status to disk\n");
         logf("Writing system_status to disk");
 
-        settings_write_config(RESUMEFILE_TEMP, SETTINGS_SAVE_RESUMEINFO);
+        settings_write_config(RESUMEFILE_TEMP, SETTINGS_SAVE_RESUMEINFO, false);
     }
 }
 
@@ -700,7 +724,7 @@ static void flush_config_block_callback(void)
         DEBUGF("Writing changed user_settings to disk\n");
         logf("Writing changed user_settings to disk");
 
-        if (!settings_write_config(CONFIGFILE_TEMP, SETTINGS_SAVE_CHANGED))
+        if (!settings_write_config(CONFIGFILE_TEMP, SETTINGS_SAVE_CHANGED, false))
         {
             user_settings_crc = 0;
             DEBUGF("Error failed to write settings to disk\n");
@@ -804,7 +828,7 @@ bool settings_save_config(int options)
         }
     }
 
-    if (settings_write_config(filename, options))
+    if (settings_write_config(filename, options, false))
         splash(HZ, ID2P(LANG_SETTINGS_SAVED));
     else
         splash(HZ, ID2P(LANG_FAILED));

@@ -156,6 +156,16 @@ static int wired_pause_id;
  * authorizing the paused music track to resume. */
 static int wired_output_id;
 
+/* The JNI caller has already latched y2_card_lost(). Before audio_init
+ * completes there is no queue to wake and the dispatch guard suffices. */
+void audio_y2_request_card_stop(void)
+{
+    static bool requested;
+    if (__atomic_load_n(&audio_is_initialized, __ATOMIC_ACQUIRE) &&
+        !__atomic_exchange_n(&requested, true, __ATOMIC_RELAXED))
+        audio_queue_post(Q_AUDIO_STOP, 0);
+}
+
 int audio_y2_request_wired_pause(void)
 {
     static int sequence;
@@ -1308,6 +1318,8 @@ static void audio_clear_track_notifications(void)
 /* Takes actions based upon track load status codes */
 static void audio_handle_track_load_status(int trackstat)
 {
+    if (y2_card_lost())
+        return;
     switch (trackstat)
     {
     case LOAD_TRACK_ERR_NO_MORE:
@@ -1329,7 +1341,7 @@ void allocate_playback_log(void)
     int fd;
     char filename[MAX_PATH];
 
-    if (!global_settings.playback_log)
+    if (y2_card_lost() || !global_settings.playback_log)
         return;
 
 #if (CONFIG_STORAGE & STORAGE_ATA)
@@ -1379,7 +1391,7 @@ void allocate_playback_log(void)
 
 void add_playbacklog(struct mp3entry *id3)
 {
-    if (!global_settings.playback_log)
+    if (y2_card_lost() || !global_settings.playback_log)
         return;
     unsigned long timestamp = 0;
     ssize_t used = 0;
@@ -1474,6 +1486,8 @@ static void send_track_event(unsigned int id, unsigned int flags,
 /* Announce the end of playing the current track */
 static void audio_playlist_track_finish(void)
 {
+    if (y2_card_lost())
+        return;
     struct mp3entry *ply_id3 = id3_get(PLAYING_ID3);
     struct mp3entry *id3 = valid_mp3entry(ply_id3);
 
@@ -1489,6 +1503,8 @@ static void audio_playlist_track_finish(void)
 /* Announce the beginning of the new track */
 static void audio_playlist_track_change(void)
 {
+    if (y2_card_lost())
+        return;
     struct mp3entry *id3 = valid_mp3entry(id3_get(PLAYING_ID3));
 
     if (id3)
@@ -1601,7 +1617,7 @@ static bool halt_decoding_track(bool stop)
 static void audio_wait_fade_complete(void)
 {
     /* Just loop until it's done */
-    while (pcmbuf_fading())
+    while (!y2_card_lost() && pcmbuf_fading())
         sleep(0);
 }
 
@@ -1830,6 +1846,8 @@ static bool autoresumable(struct mp3entry *id3)
 /* Start the codec for the current track scheduled to be decoded */
 static bool audio_start_codec(bool auto_skip)
 {
+    if (y2_card_lost())
+        return false;
     struct track_info info;
     track_list_current(0, &info);
 
@@ -1910,7 +1928,12 @@ static bool audio_start_codec(bool auto_skip)
     ci.filesize = buf_filesize(info.audio_hid);
     buf_set_base_handle(info.audio_hid);
 
-    /* All required data is now available for the codec */
+    /* Loading codec data or metadata may have blocked across eject. */
+    if (y2_card_lost())
+    {
+        buf_pin_handle(info.id3_hid, false);
+        return false;
+    }
     codec_go();
 
 #ifdef HAVE_TAGCACHE
@@ -1954,7 +1977,8 @@ static bool audio_load_cuesheet(struct track_info *infop,
                 void *cuesheet = NULL;
                 bufgetdata(hid, sizeof (struct cuesheet), &cuesheet);
 
-                if (parse_cuesheet(&cue_file, (struct cuesheet *)cuesheet))
+                if (cuesheet && !y2_card_lost() &&
+                    parse_cuesheet(&cue_file, (struct cuesheet *)cuesheet))
                 {
                     /* Indicate cuesheet is present (while track remains
                        buffered) */
@@ -2040,7 +2064,7 @@ static int audio_load_albumart(struct track_info *infop,
         char path[MAX_PATH];
         if(global_settings.album_art == AA_PREFER_IMAGE_FILE)
         {
-            if (find_albumart(track_id3, path, sizeof(path),
+            if (!y2_card_lost() && find_albumart(track_id3, path, sizeof(path),
                           &albumart_slots[i].dim))
             {
                 hid = load_album_art_from_path(path, &user_data, is_current_track, i);
@@ -2063,7 +2087,7 @@ static int audio_load_albumart(struct track_info *infop,
             hid < 0 && hid != ERR_BUFFER_FULL)
         {
             /* No embedded AA or it couldn't be loaded - try other sources */
-            if (find_albumart(track_id3, path, sizeof(path),
+            if (!y2_card_lost() && find_albumart(track_id3, path, sizeof(path),
                               &albumart_slots[i].dim))
             {
                 hid = load_album_art_from_path(path, &user_data, is_current_track, i);
@@ -2227,7 +2251,7 @@ static int audio_load_track(void)
             break;
 
         /* Test for broken playlists by probing for the files */
-        if (file_exists(path))
+        if (!y2_card_lost() && file_exists(path) && !y2_card_lost())
         {
             fd = open(path, O_RDONLY);
             if (fd >= 0)
@@ -2284,7 +2308,8 @@ static int audio_load_track(void)
         if (fd >= 0)
         {
             id3_mutex_lock();
-            get_metadata(ub_id3, fd, path);
+            if (!y2_card_lost())
+                get_metadata(ub_id3, fd, path);
             id3_mutex_unlock();
         }
 
@@ -2371,7 +2396,7 @@ static int audio_finish_load_track(struct track_info *infop)
 #endif
 
     /* Try to load a cuesheet for the track */
-    if (!audio_load_cuesheet(infop, track_id3))
+    if (y2_card_lost() || !audio_load_cuesheet(infop, track_id3))
     {
         /* No space for cuesheet on buffer, not an error */
         filling = STATE_FULL;
@@ -2379,6 +2404,8 @@ static int audio_finish_load_track(struct track_info *infop)
     }
 
 #ifdef HAVE_ALBUMART
+    if (y2_card_lost())
+        goto audio_finish_load_track_exit;
     /* Try to load album art for the track */
     int retval = audio_load_albumart(infop, track_id3, infop->self_hid == cur_info.self_hid);
     if (retval == ERR_BITMAP_TOO_LARGE)
@@ -2392,6 +2419,9 @@ static int audio_finish_load_track(struct track_info *infop)
         goto audio_finish_load_track_exit;
     }
 #endif
+
+    if (y2_card_lost())
+        goto audio_finish_load_track_exit;
 
     /* All handles available to external routines are ready - audio and codec
        information is private */
@@ -2508,6 +2538,12 @@ static int audio_finish_load_track(struct track_info *infop)
     }
 
 audio_finish_load_track_exit:
+    if (y2_card_lost())
+    {
+        /* Let the stop path release any handles acquired during the load. */
+        track_info_sync(infop);
+        return LOAD_TRACK_ERR_FAILED;
+    }
     if (trackstat >= LOAD_TRACK_OK && !track_info_sync(infop))
     {
         logf("Track info sync failed");
@@ -2525,7 +2561,7 @@ audio_finish_load_track_exit:
         playlist_peek_offset--;
     }
 
-    if (filling != STATE_FULL && filling != STATE_STOPPED)
+    if (!y2_card_lost() && filling != STATE_FULL && filling != STATE_STOPPED)
     {
         /* Load next track - error or not */
         track_list.in_progress_hid = 0;
@@ -2544,7 +2580,7 @@ audio_finish_load_track_exit:
 /* Start a new track load */
 static int audio_fill_file_buffer(void)
 {
-    if (play_status == PLAY_STOPPED)
+    if (y2_card_lost() || play_status == PLAY_STOPPED)
         return LOAD_TRACK_ERR_FAILED;
 
     trigger_cpu_boost();
@@ -3232,12 +3268,12 @@ static void audio_stop_playback(void)
     if (play_status == PLAY_STOPPED)
         return;
 
-    bool do_fade = global_settings.fade_on_stop && filling != STATE_ENDED;
-
-    pcmbuf_fade(do_fade, false);
-
-    /* Wait for fade-out */
-    audio_wait_fade_complete();
+    if (!y2_card_lost())
+    {
+        bool do_fade = global_settings.fade_on_stop && filling != STATE_ENDED;
+        pcmbuf_fade(do_fade, false);
+        audio_wait_fade_complete();
+    }
 
     /* Stop the codec and unload it */
     halt_decoding_track(true);
@@ -3246,7 +3282,8 @@ static void audio_stop_playback(void)
 
     /* Save resume information  - "filling" might have been set to
        "STATE_ENDED" by caller in order to facilitate end of playlist */
-    audio_playlist_track_finish();
+    if (!y2_card_lost())
+        audio_playlist_track_finish();
 
     skip_pending = TRACK_SKIP_NONE;
     track_event_flags = TEF_NONE;
@@ -3270,7 +3307,8 @@ static void audio_stop_playback(void)
     /* Go idle */
     filling = STATE_IDLE;
     cancel_cpu_boost();
-    add_playbacklog(NULL); /* flush playback log */
+    if (!y2_card_lost())
+        add_playbacklog(NULL); /* flush playback log */
 }
 
 /* Pause the playback of the current track
@@ -3646,6 +3684,16 @@ void audio_playback_handler(struct queue_event *ev)
 {
     while (1)
     {
+        if (y2_card_lost())
+        {
+            /* The outer loop redispatches ev on return from Q_AUDIO_PLAY.
+             * Consume a stale play even if the player was idle. */
+            if (ev->id != SYS_USB_CONNECTED)
+                ev->id = Q_NULL;
+            audio_stop_playback();
+            return;
+        }
+
         switch (ev->id)
         {
         /** Codec and track change messages **/
@@ -3961,7 +4009,8 @@ void audio_pcmbuf_track_change(bool pcmbuf)
 /* May pcmbuf start PCM playback when the buffer is full enough? */
 bool audio_pcmbuf_may_play(void)
 {
-    return play_status == PLAY_PLAYING && !ff_rw_mode && !pause_on_track_change;
+    return !y2_card_lost() && play_status == PLAY_PLAYING &&
+           !ff_rw_mode && !pause_on_track_change;
 }
 
 
@@ -4043,6 +4092,8 @@ struct mp3entry * audio_next_track(void)
 /* Start playback at the specified elapsed time or offset */
 void audio_play(unsigned long elapsed, unsigned long offset)
 {
+    if (y2_card_lost())
+        return;
     logf("audio_play");
 
 #ifdef PLAYBACK_VOICE

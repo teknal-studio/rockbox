@@ -76,6 +76,8 @@ final class Y2StartGate
 
     /** Rockbox started, or its start was used up, in this process: only a
      * new process starts it again. */
+    synchronized boolean occupied() { return preparing || started || cancelled; }
+
     synchronized boolean processUsed() { return started || cancelled; }
 
     /** java org.rockbox.Y2StartGate STEP...: prepare, claim, exited,

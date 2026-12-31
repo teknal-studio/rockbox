@@ -99,6 +99,14 @@ Java_org_rockbox_RockboxPCM_nativeWrite(JNIEnv *env, jobject this,
 
     lock_audio();
 
+#ifdef INNIOASIS_Y2
+    if (y2_card_lost())
+    {
+        pcm_data_size = 0;
+        unlock_audio();
+        return 0;
+    }
+#endif
     jint left = max_size;
 
     if (!pcm_data_size) /* get some initial data */
@@ -140,6 +148,13 @@ Java_org_rockbox_RockboxPCM_nativeWrite(JNIEnv *env, jobject this,
                                             temp_array, 0, transfer_size);
         lock_audio();
 
+#ifdef INNIOASIS_Y2
+        if (y2_card_lost())
+        {
+            pcm_data_size = 0;
+            break;
+        }
+#endif
         /* check if still playing. might have changed during the write() call */
         if (!pcm_is_playing())
             break;
@@ -233,7 +248,11 @@ static void sink_dma_init(void)
     set_balance_method = e->GetMethodID(env_ptr, RockboxPCM_class, "set_balance", "(I)V");
 #endif
     stop_method       = e->GetMethodID(env_ptr, RockboxPCM_class, "stop", "()V");
-    write_method      = e->GetMethodID(env_ptr, RockboxPCM_class, "write", "([BII)I");
+#ifdef INNIOASIS_Y2
+    write_method = e->GetMethodID(env_ptr, RockboxPCM_class, "writeAudio", "([BII)I");
+#else
+    write_method = e->GetMethodID(env_ptr, RockboxPCM_class, "write", "([BII)I");
+#endif
 }
 
 static void sink_dma_postinit(void)

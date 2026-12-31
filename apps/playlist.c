@@ -272,6 +272,8 @@ static void dc_thread_stop(struct playlist_info *playlist)
  */
 static int pl_open_playlist(struct playlist_info *playlist)
 {
+    if (y2_card_lost())
+        return -1;
     if (playlist->fd >= 0)
         return playlist->fd;
 
@@ -279,11 +281,18 @@ static int pl_open_playlist(struct playlist_info *playlist)
     if (fd < 0)
         return fd;
 
+    /* Keep ownership with the locked caller even on a late open. */
+    playlist->fd = fd;
+    if (y2_card_lost())
+        return -1;
+
     /* Presence of UTF-8 BOM forces UTF-8 encoding. */
-    if (lseek(fd, 0, SEEK_CUR) > 0)
+    off_t start = lseek(fd, 0, SEEK_CUR);
+    if (y2_card_lost())
+        return -1;
+    if (start > 0)
         playlist->utf8 = true;
 
-    playlist->fd = fd;
     return fd;
 }
 
@@ -728,15 +737,17 @@ static int add_indices_to_playlist(struct playlist_info* playlist,
         goto exit;
     }
 
+    if (y2_card_lost())
+        goto exit;
     i = lseek(playlist->fd, 0, SEEK_CUR);
 
     store_index = true;
 
-    while(1)
+    while (!y2_card_lost())
     {
         nread = read(playlist->fd, buffer, buflen);
-        /* Terminate on EOF */
-        if(nread <= 0)
+        /* Never publish a chunk completed after card loss. */
+        if (y2_card_lost() || nread <= 0)
             break;
 
         p = (unsigned char *)buffer;
@@ -778,6 +789,11 @@ static int add_indices_to_playlist(struct playlist_info* playlist,
     }
 
 exit:
+    if (y2_card_lost())
+    {
+        pl_close_playlist(playlist);
+        result = -1;
+    }
     playlist_write_unlock(playlist);
     return result;
 }
@@ -803,7 +819,7 @@ static int check_subdir_for_music(char *dir, const char *subdir, bool recurse)
         return 0;
     }
 
-    if (ft_load(tc, dir) < 0)
+    if (y2_card_lost() || ft_load(tc, dir) < 0 || y2_card_lost())
     {
         return -2;
     }
@@ -833,7 +849,7 @@ static int check_subdir_for_music(char *dir, const char *subdir, bool recurse)
     {
         for (i=0; i<num_files; i++)
         {
-            if (action_userabort(TIMEOUT_NOBLOCK))
+            if (y2_card_lost() || action_userabort(TIMEOUT_NOBLOCK))
             {
                 result = -2;
                 break;
@@ -842,12 +858,15 @@ static int check_subdir_for_music(char *dir, const char *subdir, bool recurse)
             if (files[i].attr & ATTR_DIRECTORY)
             {
                 result = check_subdir_for_music(dir, files[i].name, true);
-                if (!result)
+                if (!result || y2_card_lost())
                     break;
             }
         }
     }
     tree_unlock_cache(tc);
+
+    if (y2_card_lost())
+        return -2;
 
     if (result < 0)
     {
@@ -861,7 +880,7 @@ static int check_subdir_for_music(char *dir, const char *subdir, bool recurse)
         }
 
         /* we now need to reload our current directory */
-        if(ft_load(tc, dir) < 0)
+        if (ft_load(tc, dir) < 0 && !y2_card_lost())
             splash(HZ*2, ID2P(LANG_PLAYLIST_DIRECTORY_ACCESS_ERROR));
     }
     return result;
@@ -879,6 +898,7 @@ static int get_next_dir(char *dir, int direction)
     bool exit = false;
     struct tree_context* tc = tree_get_context();
     int saved_dirfilter = *(tc->dirfilter);
+    int saved_sort = tc->sort_dir;
     unsigned int base_len;
 
     if (global_settings.constrain_next_folder)
@@ -901,6 +921,9 @@ static int get_next_dir(char *dir, int direction)
         base_len = 0;
     }
 
+    if (y2_card_lost())
+        return -2;
+
     /* process random folder advance */
     if (global_settings.next_folder == FOLDER_ADVANCE_RANDOM)
     {
@@ -908,7 +931,7 @@ static int get_next_dir(char *dir, int direction)
         if (fd >= 0)
         {
             int folder_count = 0;
-            ssize_t nread = read(fd,&folder_count,sizeof(int));
+            ssize_t nread = y2_card_lost() ? -1 : read(fd, &folder_count, sizeof(int));
             if ((nread == sizeof(int)) && folder_count)
             {
                 char buffer[MAX_PATH];
@@ -919,11 +942,13 @@ static int get_next_dir(char *dir, int direction)
 
                 *(tc->dirfilter) = SHOW_MUSIC;
                 tc->sort_dir = global_settings.sort_dir;
-                while (!exit && allowed_tries--)
+                while (!exit && !y2_card_lost() && allowed_tries--)
                 {
                     i = rand() % folder_count;
                     lseek(fd, sizeof(int) + (MAX_PATH * i), SEEK_SET);
-                    read(fd, buffer, MAX_PATH);
+                    if (y2_card_lost() || read(fd, buffer, MAX_PATH) != MAX_PATH ||
+                        y2_card_lost())
+                        break;
                     /* is the current dir within our base dir and has music? */
                     if ((base_len == 0 || !strncmp(buffer, dir, base_len))
                         && check_subdir_for_music(buffer, "", false) == 0)
@@ -931,7 +956,7 @@ static int get_next_dir(char *dir, int direction)
                 }
                 close(fd);
                 *(tc->dirfilter) = saved_dirfilter;
-                tc->sort_dir = global_settings.sort_dir;
+                tc->sort_dir = y2_card_lost() ? saved_sort : global_settings.sort_dir;
                 reload_directory();
                 if (exit)
                 {
@@ -943,6 +968,9 @@ static int get_next_dir(char *dir, int direction)
                 close(fd);
         }
     }
+
+    if (y2_card_lost())
+        return -2;
 
     /* if the current file is within our base dir, use its dir instead */
     if (base_len == 0 || !strncmp(playlist->filename, dir, base_len))
@@ -975,7 +1003,8 @@ static int get_next_dir(char *dir, int direction)
         int num_files = 0;
         int i;
 
-        if (ft_load(tc, (dir[0]=='\0')?"/":dir) < 0)
+        if (y2_card_lost() || ft_load(tc, (dir[0]=='\0')?"/":dir) < 0 ||
+            y2_card_lost())
         {
             exit = true;
             result = -1;
@@ -989,7 +1018,7 @@ static int get_next_dir(char *dir, int direction)
         for (i=0; i<num_files; i++)
         {
             /* user abort */
-            if (action_userabort(TIMEOUT_NOBLOCK))
+            if (y2_card_lost() || action_userabort(TIMEOUT_NOBLOCK))
             {
                 result = -1;
                 exit = true;
@@ -1044,9 +1073,9 @@ static int get_next_dir(char *dir, int direction)
 
     /* restore dirfilter */
     *(tc->dirfilter) = saved_dirfilter;
-    tc->sort_dir = global_settings.sort_dir;
+    tc->sort_dir = y2_card_lost() ? saved_sort : global_settings.sort_dir;
 
-    return result;
+    return y2_card_lost() ? -2 : result;
 }
 
 /*
@@ -1067,6 +1096,8 @@ static int get_track_filename(struct playlist_info* playlist, int index,
         return -1;
 
     playlist_write_lock(playlist);
+    if (y2_card_lost())
+        goto cancelled;
 
     bool control_file = playlist->indices[index] & PLAYLIST_INSERT_TYPE_MASK;
     unsigned long seek = playlist->indices[index] & PLAYLIST_SEEK_MASK;
@@ -1095,13 +1126,19 @@ static int get_track_filename(struct playlist_info* playlist, int index,
             fd = pl_open_playlist(playlist);
         }
 
+        if (y2_card_lost())
+            goto cancelled;
         if(-1 != fd)
         {
             if (lseek(fd, seek, SEEK_SET) != (off_t)seek)
                 max = -1;
             else
             {
+                if (y2_card_lost())
+                    goto cancelled;
                 max = read(fd, tmp_buf, MIN((size_t) buf_length, sizeof(tmp_buf)));
+                if (y2_card_lost())
+                    goto cancelled;
 
                 if (max > 0)
                 {
@@ -1122,10 +1159,12 @@ static int get_track_filename(struct playlist_info* playlist, int index,
 
         if (max < 0)
         {
+            if (y2_card_lost())
+                goto cancelled;
             playlist_write_unlock(playlist);
 
-            if (usb_detect() == USB_INSERTED)
-                ; /* ignore error on usb plug */
+            if (y2_card_lost() || usb_detect() == USB_INSERTED)
+                ; /* ignore errors during card loss or USB plug */
             else if (control_file)
                 notify_control_access_error();
             else
@@ -1135,6 +1174,8 @@ static int get_track_filename(struct playlist_info* playlist, int index,
         }
     }
 
+    if (y2_card_lost())
+        goto cancelled;
     playlist_write_unlock(playlist);
 
     if (format_track_path(buf, tmp_buf, buf_length,
@@ -1142,6 +1183,11 @@ static int get_track_filename(struct playlist_info* playlist, int index,
         return -1;
 
     return 0;
+
+cancelled:
+    pl_close_playlist(playlist);
+    playlist_write_unlock(playlist);
+    return -1;
 }
 
 /*
@@ -1156,14 +1202,16 @@ static int create_and_play_dir(int direction, bool play_last)
     int res = get_next_dir(dir, direction);
     int index = -1;
 
+    if (y2_card_lost())
+        return -2;
     if (res < 0) /* return the error encountered */
         return res;
 
-    if (playlist_create(dir, NULL) != -1)
+    if (playlist_create(dir, NULL) != -1 && !y2_card_lost())
     {
         ft_build_playlist(tree_get_context(), 0);
 
-        if (global_settings.playlist_shuffle)
+        if (!y2_card_lost() && global_settings.playlist_shuffle)
              playlist_shuffle(0, -1);
 
         if (play_last && direction <= 0)
@@ -1171,14 +1219,15 @@ static int create_and_play_dir(int direction, bool play_last)
         else
             index = 0;
 
-        current_playlist.started = true;
+        if (!y2_card_lost())
+            current_playlist.started = true;
     }
 
     /* we've overwritten the dircache when getting the next/previous dir,
        so the tree browser context will need to be reloaded */
     reload_directory();
 
-    return index;
+    return y2_card_lost() ? -2 : index;
 }
 
 /*
@@ -2102,6 +2151,11 @@ int playlist_create(const char *dir, const char *file)
     dc_thread_stop(playlist);
     playlist_write_lock(playlist);
 
+    if (y2_card_lost())
+    {
+        status = -1;
+        goto out;
+    }
     new_playlist_unlocked(playlist, dir, file);
 
     if (file)
@@ -2126,6 +2180,7 @@ int playlist_create(const char *dir, const char *file)
         }
     }
 
+out:
     playlist_write_unlock(playlist);
     dc_thread_start(playlist, true);
 
@@ -2926,12 +2981,16 @@ char *playlist_name(const struct playlist_info* playlist, char *buf,
  */
 int playlist_next(int steps)
 {
+    if (y2_card_lost())
+        return -2;
     struct playlist_info* playlist = &current_playlist;
 
     dc_thread_stop(playlist);
     playlist_write_lock(playlist);
 
-    int index;
+    int index = -2;
+    if (y2_card_lost())
+        goto out;
     int repeat_mode = global_settings.repeat_mode;
     if (repeat_mode == REPEAT_ONE)
     {
@@ -2950,6 +3009,8 @@ int playlist_next(int steps)
             /* We need to delete all the queued songs */
             for (i=0, j=steps; i<j; i++)
             {
+                if (y2_card_lost())
+                    goto out;
                 index = get_next_index(playlist, i, -1);
 
                 if (index >= 0 && playlist->indices[index] & PLAYLIST_QUEUED)
@@ -2960,6 +3021,8 @@ int playlist_next(int steps)
             }
         }
     } /*steps > 0*/
+    if (y2_card_lost())
+        goto out;
     index = get_next_index(playlist, steps, repeat_mode);
 
     if (index < 0)
@@ -2982,7 +3045,7 @@ int playlist_next(int steps)
         {
             /* we switch playlists here */
             index = create_and_play_dir(steps, true);
-            if (index >= 0)
+            if (index >= 0 && !y2_card_lost())
             {
                 playlist->index = index;
             }
@@ -3022,12 +3085,14 @@ out:
     playlist_write_unlock(playlist);
     dc_thread_start(playlist, true);
 
-    return index;
+    return y2_card_lost() ? -2 : index;
 }
 
 /* try playing next or previous folder */
 bool playlist_next_dir(int direction)
 {
+    if (y2_card_lost())
+        return false;
     /* not to mess up real playlists */
     if (!playlist_allow_dirplay(&current_playlist))
         return false;
@@ -3039,6 +3104,8 @@ bool playlist_next_dir(int direction)
    NULL is used to identify end of playlist */
 const char* playlist_peek(int steps, char* buf, size_t buf_size)
 {
+    if (y2_card_lost())
+        return NULL;
     struct playlist_info* playlist = &current_playlist;
     char *temp_ptr;
     int index = get_next_index(playlist, steps, -1);
@@ -3059,6 +3126,8 @@ const char* playlist_peek(int steps, char* buf, size_t buf_size)
        (workaround for buggy playlist creation tools) */
     while (temp_ptr)
     {
+        if (y2_card_lost())
+            return NULL;
         if (file_exists(temp_ptr))
             break;
 
@@ -3174,6 +3243,10 @@ static enum playlist_command pl_cmds_run(char cmd)
  */
 int playlist_resume(void)
 {
+#ifdef INNIOASIS_Y2
+    if (!y2_card_present() || (y2_reset_database() && global_status.resume_index < 0))
+        return -1;
+#endif
     char *buffer;
     size_t buflen;
     size_t readsize;
@@ -3214,7 +3287,7 @@ int playlist_resume(void)
 
     empty_playlist_unlocked(playlist, true);
 
-    if (!file_exists(playlist->control_filename))
+    if (y2_card_lost() || !file_exists(playlist->control_filename))
         goto out;
 
     playlist->control_fd = open(playlist->control_filename, O_RDWR);
@@ -3262,6 +3335,8 @@ int playlist_resume(void)
 
         for(count=0; count<nread && !exit_loop; count++,p++)
         {
+            if (y2_card_lost())
+                goto out;
             /* Show a splash while we are loading. */
             splash_progress((total_read + count), control_file_size,
                          "%s (%s)", str(LANG_WAIT), str(LANG_OFF_ABORT));
@@ -3337,6 +3412,8 @@ int playlist_resume(void)
                                audiobuf so we need to reload control file
                                data */
                             add_indices_to_playlist(playlist, buffer, buflen);
+                            if (y2_card_lost())
+                                goto out;
                         }
                         else if (strp[1][0] != '\0')
                         {
@@ -3573,7 +3650,7 @@ out_nolock:
     talk_buffer_set_policy(TALK_BUFFER_DEFAULT);
     core_free(handle);
     cpu_boost(false);
-    return result;
+    return y2_card_lost() ? -1 : result;
 }
 
 /* resume a playlist track with the given crc_32 of the track name. */
@@ -3586,6 +3663,8 @@ void playlist_resume_track(int start_index, unsigned int crc,
 
     for (i = 0 ; i < playlist->amount; i++)
     {
+        if (y2_card_lost())
+            return;
         int index = (i + start_index) % playlist->amount;
 
         tmp_crc = playlist_get_filename_crc32(playlist, index);
@@ -3708,6 +3787,8 @@ int playlist_shuffle(int random_seed, int start_index)
  */
 void playlist_skip_entry(struct playlist_info *playlist, int steps)
 {
+    if (y2_card_lost())
+        return;
     int index;
 
     if (playlist == NULL)
@@ -3754,6 +3835,8 @@ int playlist_sort(struct playlist_info* playlist, bool start_current)
 void playlist_start(int start_index, unsigned long elapsed,
                     unsigned long offset)
 {
+    if (y2_card_lost())
+        return;
     struct playlist_info* playlist = &current_playlist;
 
     playlist_write_lock(playlist);
@@ -3789,6 +3872,8 @@ void playlist_sync(struct playlist_info* playlist)
 /* Update resume info for current playing song.  Returns -1 on error. */
 int playlist_update_resume_info(const struct mp3entry* id3)
 {
+    if (y2_card_lost())
+        return -1;
     struct playlist_info* playlist = &current_playlist;
 
     bool pl_modified = (PLAYLIST_FLAG_MODIFIED ==
@@ -3802,6 +3887,8 @@ int playlist_update_resume_info(const struct mp3entry* id3)
         {
             unsigned int crc = playlist_get_filename_crc32(playlist,
                                                            playlist->index);
+            if (y2_card_lost())
+                return -1;
             global_status.resume_index  = playlist->index;
             global_status.resume_crc32 = crc;
             global_status.resume_elapsed = id3->elapsed;

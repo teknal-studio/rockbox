@@ -54,6 +54,7 @@
 #include "misc.h"
 #include "pathfuncs.h"
 #include "filetree.h"
+#include "system.h"
 #include "tagtree.h"
 #ifdef HAVE_RECORDING
 #include "recorder/recording.h"
@@ -422,7 +423,7 @@ static int update_dir(void)
             tc.currextra != lastextra ||
             reload_dir)
         {
-            if (tagtree_load(&tc) < 0)
+            if (y2_card_lost() || tagtree_load(&tc) < 0 || y2_card_lost())
                 return -1;
 
             lasttable = tc.currtable;
@@ -721,6 +722,13 @@ static int exit_to_new_screen(int screen)
 }
 
 /* main loop, handles key events */
+#ifdef INNIOASIS_Y2
+static bool y2_browser_lost(int filter)
+{
+    return (filter == SHOW_ID3DB || filter == SHOW_M3U) && y2_card_lost();
+}
+#endif
+
 static int dirbrowse(void)
 {
     int numentries=0;
@@ -751,6 +759,10 @@ static int dirbrowse(void)
     start_wps = false;
     numentries = update_dir();
     reload_dir = false;
+#ifdef INNIOASIS_Y2
+    if (y2_browser_lost(*tc.dirfilter))
+        return exit_to_new_screen(GO_TO_ROOT);
+#endif
     if (numentries == -1)
         return exit_to_new_screen(GO_TO_PREVIOUS);  /* currdir is not a directory */
 
@@ -769,6 +781,13 @@ static int dirbrowse(void)
         keyclick_set_callback(gui_synclist_keyclick_callback, &tree_lists);
         button = get_action(CONTEXT_TREE|ALLOW_SOFTLOCK,
                             list_do_action_timeout(&tree_lists, HZ/2));
+#ifdef INNIOASIS_Y2
+        if (y2_browser_lost(*tc.dirfilter))
+        {
+            if (IS_SYSEVENT(button)) default_event_handler(button);
+            return exit_to_new_screen(GO_TO_ROOT);
+        }
+#endif
         oldbutton = button;
         gui_synclist_do_button(&tree_lists, &button);
         tc.selected_item = gui_synclist_get_sel_pos(&tree_lists);

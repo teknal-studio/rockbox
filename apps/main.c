@@ -472,6 +472,14 @@ static void init(void)
 #endif
 #ifdef HAVE_TAGCACHE
 #ifdef INNIOASIS_Y2
+    /* A saved queue uses absolute names which could now refer to B. */
+    if (y2_reset_database())
+    {
+        remove(PLAYLIST_CONTROL_FILE);
+        global_status.resume_index = -1;
+        if (!y2_card_return_to_root())
+            y2_save_card_status();
+    }
     y2_boot_event(Y2_BOOT_DATABASE, 0, 0);
 #endif
     init_tagcache();

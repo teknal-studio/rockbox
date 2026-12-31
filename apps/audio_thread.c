@@ -181,7 +181,11 @@ void INIT_ATTR audio_init(void)
     add_event(VOICE_EVENT_IS_PLAYING, audio_voice_event);
 
    /* Probably safe to say */
+#ifdef INNIOASIS_Y2
+    __atomic_store_n(&audio_is_initialized, true, __ATOMIC_RELEASE);
+#else
     audio_is_initialized = true;
+#endif
 
     sound_settings_apply();
 }

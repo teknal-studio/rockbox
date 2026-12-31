@@ -299,7 +299,7 @@ static bool add_bookmark(const char* bookmark_file_name,
     uint32_t pl_hash, pl_track_hash;
     uint32_t bm_pl_hash, bm_pl_track_hash;
 
-    if (!bookmark)
+    if (y2_card_lost() || !bookmark)
         return false; /* no bookmark */
 
     /* Opening up a temp bookmark file */
@@ -322,6 +322,11 @@ static bool add_bookmark(const char* bookmark_file_name,
         }
     }
 
+    if (y2_card_lost())
+    {
+        close(temp_bookmark_file);
+        return false;
+    }
     logf("adding bookmark to %s [%s]", fnamebuf, bookmark);
     /* Writing the new bookmark to the begining of the temp file */
     write(temp_bookmark_file, bookmark, strlen(bookmark));
@@ -332,11 +337,11 @@ static bool add_bookmark(const char* bookmark_file_name,
 
     /* Reading in the previous bookmarks and writing them to the temp file */
     logf("opening old bookmark %s", bookmark_file_name);
-    bookmark_file = open(bookmark_file_name, O_RDONLY);
+    bookmark_file = y2_card_lost() ? -1 : open(bookmark_file_name, O_RDONLY);
     if (bookmark_file >= 0)
     {
-        while (read_line(bookmark_file, global_temp_buffer,
-                         sizeof(global_temp_buffer)) > 0)
+        while (!y2_card_lost() && read_line(bookmark_file, global_temp_buffer,
+                                            sizeof(global_temp_buffer)) > 0)
         {
             /* The MRB has a max of MAX_BOOKMARKS in it */
             /* This keeps it from getting too large */
@@ -359,7 +364,7 @@ static bool add_bookmark(const char* bookmark_file_name,
                     }
                 }
             }
-            if (!equal)
+            if (!equal && !y2_card_lost())
             {
                 bookmark_count++;
                 /*logf("copying old bookmark [%s]", global_temp_buffer);*/
@@ -372,6 +377,8 @@ static bool add_bookmark(const char* bookmark_file_name,
     }
     close(temp_bookmark_file);
 
+    if (y2_card_lost())
+        return false;
     remove(bookmark_file_name);
     rename(fnamebuf, bookmark_file_name);
 
@@ -1226,6 +1233,8 @@ bool bookmark_mrb_load()
 /* ----------------------------------------------------------------------- */
 bool bookmark_autobookmark(bool prompt_ok)
 {
+    if (y2_card_lost())
+        return false;
     logf("%s", __func__);
     bool update;
 
@@ -1233,6 +1242,8 @@ bool bookmark_autobookmark(bool prompt_ok)
         return false;
 
     audio_pause();    /* first pause playback */
+    if (y2_card_lost())
+        return false;
     update = (global_settings.autoupdatebookmark && bookmark_exists());
 
     if (update)

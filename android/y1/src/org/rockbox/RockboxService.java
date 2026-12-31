@@ -458,6 +458,18 @@ public class RockboxService extends Service
                     Y2RockboxHandover.startCancelled();
                     return;
                 }
+                if (boot != null) {
+                    synchronized (Y2StartGate.SHARED) {
+                        if (cardLost) {
+                            Y2StartGate.SHARED.exited();
+                            Y2RockboxHandover.rockboxExited();
+                            return;
+                        }
+                        Y2CardState card = Y2PlaylistSync.card();
+                        initCard(card.mounted(), card.catalog, card.reset, card.returnToRoot, card.sessionOnly());
+                        cardInitialized = true;
+                    }
+                }
                 nativeRunning = nativeStarted = true;
                 main();
                 nativeRunning = false;
@@ -502,6 +514,34 @@ public class RockboxService extends Service
     }
 
     private native void main();
+
+    private static native void initCard(boolean present, boolean catalog, boolean reset,
+                                        boolean returnToRoot, boolean temporary);
+    private static native void invalidateCard();
+    private static boolean cardLost, cardInitialized;
+
+    static void stopForCardLoss() {
+        RockboxPCM.onCardLost();
+        synchronized (Y2StartGate.SHARED) {
+            cardLost = true;
+            if (cardInitialized) invalidateCard();
+        }
+    }
+
+    // These callbacks run on the native boot thread, never the receiver.
+    private boolean cardDatabaseClean() {
+        try {
+            Y2PlaylistSync.card().databaseClean();
+            return true;
+        } catch (java.io.IOException e) {
+            Log.e("RockboxService", "cannot bind the database", e);
+            return false;
+        }
+    }
+
+    private void cardRootReached() {
+        Y2PlaylistSync.card().rootReached();
+    }
 
     /* Called from the Rockbox thread after button_init(). */
     private void onY2BootEvent(int event, int value, int total)

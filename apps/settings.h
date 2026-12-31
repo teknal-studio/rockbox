@@ -262,6 +262,9 @@ void settings_load(void) INIT_ATTR;
 bool settings_load_config(const char* file, bool apply);
 
 void status_save(bool force);
+#ifdef INNIOASIS_Y2
+bool y2_save_card_status(void);
+#endif
 int settings_save(void);
 
 /* defines for the options paramater */

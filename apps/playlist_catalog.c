@@ -50,6 +50,7 @@
 #ifdef INNIOASIS_Y1
 #include "filesystem-app.h"
 #endif
+#include "system.h"
 
 /* Use for recursive directory search */
 struct add_track_context {
@@ -95,6 +96,40 @@ static size_t get_directory(char* dirbuf, size_t dirbuf_sz)
 #endif
 }
 
+#ifdef INNIOASIS_Y2
+static bool y2_generated_catalog(const char *path)
+{
+    static const char * const aliases[] = {
+        "<HOME>/Rekordbox Playlists",
+        "/sdcard/Rekordbox Playlists",
+        "/storage/sdcard0/Rekordbox Playlists",
+        "/mnt/media_rw/sdcard0/Rekordbox Playlists"
+    };
+    for (unsigned i = 0; i < sizeof(aliases)/sizeof(aliases[0]); ++i)
+    {
+        size_t len = strlen(aliases[i]);
+        if (!strncasecmp(path, aliases[i], len) && (!path[len] || path[len] == '/'))
+            return true;
+    }
+    return false;
+}
+
+bool y2_catalog_hidden(const char *path)
+{
+    return !y2_catalog_ready() && y2_generated_catalog(path);
+}
+
+static bool y2_catalog_unavailable(const char *path)
+{
+    if (!y2_catalog_hidden(path)) return false;
+    if (y2_card_present())
+        splash(HZ, ID2P(LANG_CATALOG_NO_PLAYLISTS));
+    else if (!y2_card_lost())
+        splash(HZ, "No SD card inserted");
+    return true;
+}
+#endif
+
 /* Retrieve playlist directory from config file and verify it exists
  * attempts to create directory
  * catalog dir is returned in dirbuf */
@@ -106,6 +141,9 @@ static int initialize_catalog_buf(char* dirbuf, size_t dirbuf_sz)
         return -2;
     }
 
+#ifdef INNIOASIS_Y2
+    if (y2_catalog_unavailable(dirbuf)) return -1;
+#endif
     if (!dir_exists(dirbuf))
     {
         if (mkdir(dirbuf) < 0) {
@@ -216,6 +254,13 @@ static int display_playlists(char* playlist, enum catbrowse_status_flags status)
 restart:
     /* set / restore the root directory for the browser */
     catalog_get_directory(selected_playlist, sizeof(selected_playlist));
+#ifdef INNIOASIS_Y2
+    if (!selected_playlist[0] || y2_card_lost())
+    {
+        browser_status &= ~status;
+        return -1;
+    }
+#endif
     catalog_reopen_path(reopen_at, sizeof(reopen_at), selected_playlist,
                         !back_to_folder);
     browse.flags &= ~BROWSE_SELECTED;
@@ -250,7 +295,7 @@ restart:
             result = 0;
     }
 
-    if (browse.flags & BROWSE_SELECTED) /* User picked a playlist */
+    if (!y2_card_lost() && (browse.flags & BROWSE_SELECTED)) /* User picked a playlist */
     {
         back_to_folder = true;
         if (strcmp(most_recent_playlist, selected_playlist)) /* isn't most recent one */

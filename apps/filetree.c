@@ -26,6 +26,7 @@
 #include <debug.h>
 #include <font.h>
 #include <limits.h>
+#include "system.h"
 #include "bookmark.h"
 #include "tree.h"
 #include "core_alloc.h"
@@ -33,6 +34,9 @@
 #include "filetypes.h"
 #include "talk.h"
 #include "playlist.h"
+#ifdef INNIOASIS_Y2
+#include "playlist_catalog.h"
+#endif
 #include "lang.h"
 #include "language.h"
 #include "screens.h"
@@ -81,6 +85,11 @@ int ft_build_playlist(struct tree_context* c, int start_index)
     struct playlist_info *playlist = playlist_get_current();
 
     tree_lock_cache(c);
+    if (y2_card_lost())
+    {
+        tree_unlock_cache(c);
+        return -1;
+    }
     struct entry *entries = tree_get_entries(c);
     bool exceeds_pl = false;
     if (c->filesindir > playlist->max_playlist_size)
@@ -95,7 +104,7 @@ int ft_build_playlist(struct tree_context* c, int start_index)
     if (res >= 0)
     {
         cpu_boost(true);
-        for(i = 0;i < c->filesindir;i++)
+        for(i = 0; i < c->filesindir && !y2_card_lost(); i++)
         {
             int item = i;
             if (exceeds_pl)
@@ -315,7 +324,7 @@ static void apply_order_file(struct tree_context *c, const char *dirname)
     fd = open(path, O_RDONLY);
     if (fd < 0)
         return;
-    while (read_line(fd, line, sizeof(line)) > 0)
+    while (!y2_card_lost() && read_line(fd, line, sizeof(line)) > 0)
     {
         pos++;
         for (i = 0; i < c->filesindir; i++)
@@ -334,6 +343,13 @@ static void apply_order_file(struct tree_context *c, const char *dirname)
 
 int ft_load(struct tree_context* c, const char* tempdir)
 {
+    if (y2_card_lost())
+        return -1;
+#ifdef INNIOASIS_Y2
+    const char *directory = tempdir ? tempdir : c->currdir;
+    if (y2_catalog_hidden(directory))
+        return -1;
+#endif
     if (c->out_of_tree > 0) /* something else is loaded */
         return 0;
 
@@ -360,7 +376,7 @@ int ft_load(struct tree_context* c, const char* tempdir)
     c->dirfull = false;
 
     tree_lock_cache(c);
-    while ((entry = readdir(dir))) {
+    while (!y2_card_lost() && (entry = readdir(dir)) && !y2_card_lost()) {
         int len;
         struct dirinfo info;
         struct entry* dptr = tree_get_entry_at(c, files_in_dir);
@@ -383,6 +399,15 @@ int ft_load(struct tree_context* c, const char* tempdir)
         /* skip directories . and .. */
         if (dir_attr && is_dotdir_name(entry->d_name))
             continue;
+#ifdef INNIOASIS_Y2
+        if (dir_attr && !y2_catalog_ready())
+        {
+            char child[MAX_PATH];
+            path_append(child, directory, entry->d_name, sizeof(child));
+            if (y2_catalog_hidden(child))
+                continue;
+        }
+#endif
 
         /* filter out dotfiles and hidden files */
         if (*c->dirfilter != SHOW_ALL &&
@@ -463,8 +488,14 @@ int ft_load(struct tree_context* c, const char* tempdir)
     c->dirlength = files_in_dir;
     closedir(dir);
 #ifdef INNIOASIS_Y2
-    if (*c->dirfilter == SHOW_M3U)
+    if (!y2_card_lost() && *c->dirfilter == SHOW_M3U)
         apply_order_file(c, tempdir ? tempdir : c->currdir);
+    if (y2_card_lost())
+    {
+        c->filesindir = c->dirsindir = c->dirlength = 0;
+        tree_unlock_cache(c);
+        return -1;
+    }
 #endif
 
     /* allow directories to be sorted into file list */
@@ -494,7 +525,7 @@ int ft_load(struct tree_context* c, const char* tempdir)
 
     /* If thumbnail talking is enabled, make an extra run to mark files with
        associated thumbnails, so we don't do unsuccessful spinups later. */
-    if (global_settings.talk_file_clip)
+    if (!y2_card_lost() && global_settings.talk_file_clip)
         check_file_thumbnails(c); /* map .talk to ours */
 
     tree_unlock_cache(c);
@@ -623,6 +654,10 @@ int ft_enter(struct tree_context* c)
 
     int file_attr = file->attr;
     ft_assemble_path(buf, sizeof(buf), c->currdir, file->name);
+#ifdef INNIOASIS_Y2
+    if (y2_catalog_hidden(buf))
+        return rc;
+#endif
     if (file_attr & ATTR_DIRECTORY) {
         memcpy(c->currdir, buf, sizeof(c->currdir));
         if ( c->dirlevel < MAX_DIR_LEVELS )

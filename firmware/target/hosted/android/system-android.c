@@ -27,6 +27,9 @@
 #include "system.h"
 #include "power.h"
 #include "button.h"
+#ifdef INNIOASIS_Y2
+#include "audio.h"
+#endif
 
 
 /* global fields for use with various JNI calls */
@@ -100,6 +103,66 @@ JNIEnv* getJavaEnvironment(void)
 }
 
 #ifdef INNIOASIS_Y2
+/* Only the Android receiver writes lost, and it never clears in this
+ * process. The remaining state is fixed before starting native threads. */
+static int card_invalid;
+static bool card_present, catalog_ready, reset_database, return_to_root, session_only;
+
+JNIEXPORT void JNICALL
+Java_org_rockbox_RockboxService_initCard(JNIEnv *env, jclass cls,
+        jboolean present, jboolean catalog, jboolean reset, jboolean root, jboolean temporary)
+{
+    (void)env;
+    (void)cls;
+    card_present = present;
+    catalog_ready = catalog;
+    reset_database = reset;
+    return_to_root = root;
+    session_only = temporary;
+}
+
+JNIEXPORT void JNICALL
+Java_org_rockbox_RockboxService_invalidateCard(JNIEnv *env, jclass cls)
+{
+    (void)env;
+    (void)cls;
+    if (!__atomic_exchange_n(&card_invalid, 1, __ATOMIC_ACQ_REL))
+        audio_y2_request_card_stop();
+}
+
+bool y2_card_lost(void) { return __atomic_load_n(&card_invalid, __ATOMIC_ACQUIRE); }
+bool y2_card_present(void) { return card_present && !y2_card_lost(); }
+bool y2_catalog_ready(void) { return catalog_ready && y2_card_present(); }
+bool y2_reset_database(void) { return reset_database; }
+bool y2_card_return_to_root(void) { return return_to_root; }
+bool y2_card_session_only(void) { return session_only; }
+
+/* Only called on the thread which entered native main. */
+bool y2_card_database_clean(void)
+{
+    JNIEnv *env = env_ptr;
+    jmethodID clean = (*env)->GetMethodID(env, RockboxService_class,
+                                          "cardDatabaseClean", "()Z");
+    bool ok = clean && (*env)->CallBooleanMethod(env, RockboxService_instance, clean);
+    if ((*env)->ExceptionCheck(env))
+    {
+        (*env)->ExceptionClear(env);
+        return false;
+    }
+    return ok;
+}
+
+void y2_card_root_reached(void)
+{
+    if (!return_to_root || y2_card_lost()) return;
+    return_to_root = false;
+    JNIEnv *env = env_ptr;
+    jmethodID reached = (*env)->GetMethodID(env, RockboxService_class,
+                                            "cardRootReached", "()V");
+    if (reached) (*env)->CallVoidMethod(env, RockboxService_instance, reached);
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+}
+
 static jmethodID boot_event;
 static pthread_t boot_thread;
 static bool opening;

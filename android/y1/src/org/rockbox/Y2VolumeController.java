@@ -42,6 +42,10 @@ final class Y2VolumeController {
     private Snapshot confirmed;
     private Snapshot beforeMute;
     private float left = 1, right = 1;
+    // Gain and transport changes only. Never hold across route reads,
+    // preference updates, native callbacks or AudioTrack.write().
+    final Object outputLock = new Object();
+    private boolean cardLost;
     private boolean silent, closed, returningVolume;
     private boolean wired, removedBefore;
     private Runnable pendingWarning;
@@ -265,11 +269,20 @@ final class Y2VolumeController {
         apply();
     }
 
+    void retireCard() {
+        synchronized (outputLock) {
+            cardLost = true;
+            port.stereo(0, 0);
+        }
+    }
+
     private void apply() {
         if (closed) return;
-        float gain = silent || pendingWarning != null || wiredPauseId != 0 ? 0
-                : Y2Volume.gain(confirmed.position, confirmed.max, confirmed.index);
-        port.stereo(left * gain, right * gain);
+        synchronized (outputLock) {
+            float gain = cardLost || silent || pendingWarning != null || wiredPauseId != 0 ? 0
+                    : Y2Volume.gain(confirmed.position, confirmed.max, confirmed.index);
+            port.stereo(left * gain, right * gain);
+        }
     }
 
     synchronized void close() {

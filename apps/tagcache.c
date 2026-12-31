@@ -105,6 +105,18 @@
  */
 #define TAGCACHE_SUPPORT_FOREIGN_ENDIAN
 
+#if defined(INNIOASIS_Y2) && !defined(PLUGIN) && !defined(__PCTOOL__)
+#define Y2_CARD_DATABASE
+static bool card_db_enabled;
+bool tagcache_available(void)
+{
+    return card_db_enabled && y2_card_present();
+}
+#define DB_DISABLED (!tagcache_available())
+#else
+#define DB_DISABLED false
+#endif
+
 /* Allow a little drift to the filename ordering (should not be too high/low). */
 #define POS_HISTORY_COUNT 4
 
@@ -581,6 +593,7 @@ static ssize_t write_master_header(int fd, struct master_header *buf)
  */
 static int NO_INLINE open_db_fd(const char* filename, int mode)
 {
+    if (DB_DISABLED) return -1;
     char buf[MAX_PATH];
 
     if(mode & O_CREAT)
@@ -608,7 +621,7 @@ static int open_tag_fd(struct tagcache_header *hdr, int tag, bool write)
     int fd;
     char fname[MAX_PATH];
 
-    if (TAGCACHE_IS_NUMERIC(tag) || tag < 0 || tag >= TAG_COUNT)
+    if (DB_DISABLED || TAGCACHE_IS_NUMERIC(tag) || tag < 0 || tag >= TAG_COUNT)
         return -1;
 
     fd = open_pathfmt(fname, sizeof(fname),
@@ -1670,7 +1683,7 @@ static bool build_lookup_list(struct tagcache_search *tcs)
     {
         tcrc_buffer_lock(); /* lock because below makes a pointer to movable data */
 
-        for (i = tcs->seek_pos; i < current_tcmh.tch.entry_count; i++)
+        for (i = tcs->seek_pos; i < current_tcmh.tch.entry_count && !DB_DISABLED; i++)
         {
             struct tagcache_seeklist_entry *seeklist;
             /* idx points to movable data, don't yield or reload */
@@ -1726,11 +1739,12 @@ static bool build_lookup_list(struct tagcache_search *tcs)
     lseek(tcs->masterfd, tcs->seek_pos * sizeof(struct index_entry) +
             sizeof(struct master_header), SEEK_SET);
 
-    while (read_index_entries(tcs->masterfd, &entry, 1) == sizeof(struct index_entry))
+    while (!DB_DISABLED &&
+           read_index_entries(tcs->masterfd, &entry, 1) == sizeof(struct index_entry))
     {
         struct tagcache_seeklist_entry *seeklist;
 
-        if (tcs->seek_list_count == SEEK_LIST_SIZE)
+        if (DB_DISABLED || tcs->seek_list_count == SEEK_LIST_SIZE)
             break ;
 
         i = tcs->seek_pos;
@@ -1779,11 +1793,11 @@ bool tagcache_search(struct tagcache_search *tcs, int tag)
     struct master_header   master_hdr;
     int i;
 
-    while (read_lock)
+    while (read_lock && !DB_DISABLED)
         sleep(1);
 
     memset(tcs, 0, sizeof(struct tagcache_search));
-    if (tc_stat.commit_step > 0 || !tc_stat.ready)
+    if (DB_DISABLED || tc_stat.commit_step > 0 || !tc_stat.ready)
         return false;
 
     tcs->position = sizeof(struct tagcache_header);
@@ -1818,7 +1832,15 @@ bool tagcache_search(struct tagcache_search *tcs, int tag)
         {
             tcs->idxfd[tcs->type] = open_tag_fd(&tag_hdr, tcs->type, false);
             if (tcs->idxfd[tcs->type] < 0)
+            {
+#ifdef Y2_CARD_DATABASE
+                /* Eject can prevent the second open. The caller only
+                 * finishes searches that started successfully. */
+                close(tcs->masterfd);
+                tcs->masterfd = -1;
+#endif
                 return false;
+            }
 
             tcs->entry_count = tag_hdr.entry_count;
         }
@@ -1831,6 +1853,11 @@ bool tagcache_search(struct tagcache_search *tcs, int tag)
     tcs->valid = true;
     tcs->initialized = true;
     write_lock++;
+    if (DB_DISABLED)
+    {
+        tagcache_search_finish(tcs);
+        return false;
+    }
 
     return true;
 }
@@ -1934,7 +1961,7 @@ static bool get_next(struct tagcache_search *tcs, bool is_numeric, char *buf, lo
             tcs->list_position = 0;
 
             /* Try to fetch more. */
-            if (!build_lookup_list(tcs))
+            if (!build_lookup_list(tcs) || DB_DISABLED)
             {
                 tcs->valid = false;
                 return false;
@@ -2009,7 +2036,7 @@ static bool get_next(struct tagcache_search *tcs, bool is_numeric, char *buf, lo
     }
 #endif /* HAVE_TC_RAMCACHE */
 
-    if (!open_files(tcs, tcs->type))
+    if (DB_DISABLED || !open_files(tcs, tcs->type))
     {
         tcs->valid = false;
         return false;
@@ -2017,6 +2044,9 @@ static bool get_next(struct tagcache_search *tcs, bool is_numeric, char *buf, lo
 
     /* Seek stream to the correct position and continue to direct fetch. */
     lseek(tcs->idxfd[tcs->type], tcs->position, SEEK_SET);
+
+    if (DB_DISABLED)
+        return false;
 
     switch (read_tagfile_entry_and_tag(tcs->idxfd[tcs->type], &entry, buf, bufsz))
     {
@@ -2058,10 +2088,11 @@ bool tagcache_get_next(struct tagcache_search *tcs, char *buf, long size)
     if (tcs->valid && tagcache_is_usable())
     {
         bool is_numeric = TAGCACHE_IS_NUMERIC(tcs->type);
-        while (get_next(tcs, is_numeric, buf, size))
+        while (!DB_DISABLED && get_next(tcs, is_numeric, buf, size))
         {
+            /* A successful index read can still belong to a lost card. */
             if (tcs->result_len > 1)
-                return true;
+                return !DB_DISABLED;
         }
     }
 #ifdef LOGF_ENABLE
@@ -2339,7 +2370,9 @@ static void NO_INLINE add_tagcache(char *path, unsigned long mtime)
     /*memset(&id3, 0, sizeof(struct mp3entry)); -- get_metadata does this for us */
     memset(&entry, 0, sizeof(struct temp_file_entry));
     memset(&tracknumfix, 0, sizeof(tracknumfix));
+    if (DB_DISABLED) return;
     ret = get_metadata_afmt(&id3, -1, path, afmt, METADATA_EXCLUDE_ID3_PATH);
+    if (DB_DISABLED) return;
 
     if (!ret)
     {
@@ -3376,6 +3409,8 @@ static bool commit(void)
 #ifdef HAVE_TC_RAMCACHE
     bool ramcache_buffer_stolen = false;
 #endif
+    if (DB_DISABLED)
+        return false;
     logf("committing tagcache");
 
     while (write_lock)
@@ -3484,7 +3519,7 @@ static bool commit(void)
     tch.datasize = 0;
     tc_stat.commit_delayed = false;
 
-    for (i = 0; i < TAG_COUNT && !USR_CANCEL; i++)
+    for (i = 0; i < TAG_COUNT && !USR_CANCEL && !DB_DISABLED; i++)
     {
         int ret;
 
@@ -3506,7 +3541,7 @@ static bool commit(void)
         do_timed_yield();
     }
 
-    if (!build_numeric_indices(&tch, tmpfd))
+    if (DB_DISABLED || !build_numeric_indices(&tch, tmpfd))
     {
         logf("Failure to commit numeric indices");
         close(tmpfd);
@@ -3518,7 +3553,7 @@ static bool commit(void)
 
     tc_stat.commit_step = 0;
 
-    if (!USR_CANCEL)
+    if (!USR_CANCEL && !DB_DISABLED)
     {
         /* Update the master index headers. */
         if ( (masterfd = open_master_fd(&tcmh, true)) < 0)
@@ -3583,7 +3618,11 @@ commit_error:
 
 void tagcache_commit_finalize(void)
 {
-    tc_stat.ready = check_all_headers();
+    tc_stat.ready = !DB_DISABLED && check_all_headers();
+#ifdef Y2_CARD_DATABASE
+    if (y2_card_lost())
+        tc_stat.ready = false;
+#endif
     tc_stat.readyvalid = true;
 }
 
@@ -4280,6 +4319,10 @@ static bool delete_entry(long idx_id)
  */
 static bool check_event_queue(void)
 {
+#ifdef Y2_CARD_DATABASE
+    if (y2_card_lost())
+        return true;
+#endif
 #ifndef __PCTOOL__
     struct queue_event ev;
 
@@ -4926,12 +4969,18 @@ static int free_search_roots(struct search_roots_ll * start)
 
 static bool check_dir(const char *dirname, int add_files)
 {
+    if (DB_DISABLED) return false;
     int success = false;
 
     DIR *dir = opendir(dirname);
     if (!dir)
     {
         logf("tagcache: opendir(%s) failed", dirname);
+        return false;
+    }
+
+    if (DB_DISABLED) {
+        closedir(dir);
         return false;
     }
 
@@ -4947,6 +4996,7 @@ static bool check_dir(const char *dirname, int add_files)
     while (!check_event_queue())
     {
         struct dirent *entry = readdir(dir);
+        if (DB_DISABLED) break;
         if (entry == NULL)
         {
             success = true;
@@ -4981,7 +5031,7 @@ static bool check_dir(const char *dirname, int add_files)
             add_tagcache(curpath, info.mtime);
 
             /* Wait until current path for debug screen is read and unset. */
-            while (tc_stat.syncscreen && tc_stat.curentry != NULL)
+            while (!DB_DISABLED && tc_stat.syncscreen && tc_stat.curentry != NULL)
                 yield();
 
             tc_stat.curentry = NULL;
@@ -5119,7 +5169,7 @@ void do_tagcache_build(const char *path[])
 
     struct search_roots_ll * this;
     /* check_dir might add new roots */
-    for(this = &roots_ll[0]; this; this = this->next)
+    for(this = &roots_ll[0]; this && !DB_DISABLED; this = this->next)
     {
         logf("Search root %s", this->path);
         strmemccpy(curpath, this->path, sizeof(curpath));
@@ -5157,6 +5207,21 @@ commit:
     }
 
     /* Commit changes to the database. */
+#ifdef Y2_CARD_DATABASE
+    if (DB_DISABLED)
+    {
+        cpu_boost(false);
+        return;
+    }
+    /* Without a stable card identifier a pending commit cannot be
+     * trusted on restart. Use hosted scratch space on this mount. */
+    bool temporary = y2_card_session_only() && !tempbuf_size;
+    if (temporary)
+    {
+        tempbuf = malloc(16 * 1024 * 1024);
+        if (tempbuf) tempbuf_size = 16 * 1024 * 1024;
+    }
+#endif
 #ifdef __PCTOOL__
     allocate_tempbuf();
 #endif
@@ -5164,6 +5229,14 @@ commit:
     {
         logf("tagcache built!");
     }
+#ifdef Y2_CARD_DATABASE
+    if (temporary)
+    {
+        free(tempbuf);
+        tempbuf = NULL;
+        tempbuf_size = 0;
+    }
+#endif
 #ifdef __PCTOOL__
     free_tempbuf();
 #endif
@@ -5241,6 +5314,49 @@ static bool NO_INLINE db_file_exists(const char* filename)
     return file_exists(buf);
 }
 
+#ifdef Y2_CARD_DATABASE
+static bool y2_retire_db_file(const char *filename)
+{
+    char path[MAX_PATH];
+    snprintf(path, sizeof(path), "%s/%s", tc_stat.db_path, filename);
+    if (remove(path) != 0 && errno != ENOENT)
+        return false;
+
+    /* O_RDWR without O_CREAT checks the same internal location as remove.
+     * The hosted read-only resolver can hide an I/O error as absence. */
+    int fd = open(path, O_RDWR);
+    if (fd < 0)
+        return errno == ENOENT;
+    close(fd);
+    return false;
+}
+
+/* Before the worker is created, hence before recovery of database_tmp.
+ * Only the Y2 internal cache may be retired. Never clean a user path. */
+static bool y2_prepare_database(void)
+{
+    if (strcmp(tc_stat.db_path, ROCKBOX_DIR) || y2_card_lost())
+        return false;
+    if (y2_reset_database())
+    {
+        if (!y2_retire_db_file(TAGCACHE_FILE_MASTER)
+            || !y2_retire_db_file(TAGCACHE_FILE_TEMP)
+            || !y2_retire_db_file(TAGCACHE_STATEFILE))
+            return false;
+        for (int i = 0; i < TAG_COUNT; ++i)
+        {
+            if (TAGCACHE_IS_NUMERIC(i)) continue;
+            char name[32];
+            snprintf(name, sizeof(name), TAGCACHE_FILE_INDEX, i);
+            if (!y2_retire_db_file(name)) return false;
+        }
+        if (y2_card_lost() || !y2_card_database_clean())
+            return false;
+    }
+    return y2_card_present();
+}
+#endif
+
 static void tagcache_thread(void)
 {
     struct queue_event ev;
@@ -5248,7 +5364,11 @@ static void tagcache_thread(void)
     cpu_boost(true);
     /* If the previous cache build/update was interrupted, commit
      * the changes first in foreground. */
-    if (db_file_exists(TAGCACHE_FILE_TEMP))
+    if (db_file_exists(TAGCACHE_FILE_TEMP)
+#ifdef Y2_CARD_DATABASE
+        && y2_card_present()
+#endif
+       )
     {
 #if !(defined(__APPLE__) && (CONFIG_PLATFORM & PLATFORM_SDL))
         static const char *lines[] = {ID2P(LANG_TAGCACHE_BUSY),
@@ -5293,9 +5413,11 @@ static void tagcache_thread(void)
 
     while (1)
     {
+        if (DB_DISABLED) return;
         run_command_queue(false);
 
         queue_wait_w_tmo(&tagcache_queue, &ev, HZ);
+        if (DB_DISABLED) return;
 
         switch (ev.id)
         {
@@ -5368,6 +5490,7 @@ static void tagcache_thread(void)
 
 bool tagcache_prepare_shutdown(void)
 {
+    if (DB_DISABLED) return true;
     if (tagcache_get_commit_step() > 0)
         return false;
 
@@ -5380,6 +5503,7 @@ bool tagcache_prepare_shutdown(void)
 
 void tagcache_shutdown(void)
 {
+    if (DB_DISABLED) return;
     /* Flush the command queue. */
     run_command_queue(true);
 
@@ -5391,6 +5515,7 @@ void tagcache_shutdown(void)
 
 void tagcache_remove_statefile(void)
 {
+    if (DB_DISABLED) return;
     remove_db_file(TAGCACHE_STATEFILE);
 }
 
@@ -5436,12 +5561,13 @@ struct tagcache_stat* tagcache_get_stat(void)
 
 void tagcache_start_scan(void)
 {
+    if (DB_DISABLED) return;
     queue_post(&tagcache_queue, Q_START_SCAN, 0);
 }
 
 bool tagcache_update(void)
 {
-    if (!tc_stat.ready)
+    if (DB_DISABLED || !tc_stat.ready)
         return false;
 
     queue_post(&tagcache_queue, Q_UPDATE, 0);
@@ -5450,12 +5576,14 @@ bool tagcache_update(void)
 
 bool tagcache_rebuild(void)
 {
+    if (DB_DISABLED) return false;
     queue_post(&tagcache_queue, Q_REBUILD, 0);
     return false;
 }
 
 void tagcache_stop_scan(void)
 {
+    if (DB_DISABLED) return;
     queue_post(&tagcache_queue, Q_STOP_SCAN, 0);
 }
 
@@ -5473,6 +5601,14 @@ void tagcache_init(void)
     strmemccpy(tc_stat.db_path, global_settings.tagcache_db_path,
                sizeof(tc_stat.db_path));
     mutex_init(&command_queue_mutex);
+#ifdef Y2_CARD_DATABASE
+    card_db_enabled = y2_prepare_database();
+    if (!card_db_enabled)
+    {
+        tc_stat.readyvalid = tc_stat.initialized = true;
+        return;
+    }
+#endif
     queue_init(&tagcache_queue, true);
     create_thread(tagcache_thread, tagcache_stack,
                   sizeof(tagcache_stack), 0, tagcache_thread_name
@@ -5507,7 +5643,7 @@ bool tagcache_is_fully_initialized(void)
 }
 bool tagcache_is_usable(void)
 {
-    return tc_stat.initialized && tc_stat.ready;
+    return !DB_DISABLED && tc_stat.initialized && tc_stat.ready;
 }
 #ifdef HAVE_TC_RAMCACHE
 bool tagcache_is_in_ram(void)

@@ -76,6 +76,17 @@ static const char* strip_filename(char* buf, int buf_size, const char* fullpath)
     return (sep + 1);
 }
 
+/* Each candidate can block in open(). Don't retry or accept a late match
+ * after the outgoing playback session has been cancelled. */
+static bool albumart_file_exists(const char *path)
+{
+#if defined(INNIOASIS_Y2) && !defined(PLUGIN)
+    return !y2_card_lost() && file_exists(path) && !y2_card_lost();
+#else
+    return file_exists(path);
+#endif
+}
+
 #ifdef USE_JPEG_COVER
 static const char * const extensions[] = { "jpeg", "jpg", "bmp" };
 static const unsigned char extension_lens[] = { 4, 3, 3 };
@@ -90,7 +101,7 @@ static bool try_exts(char *path, int len)
         if (extension_lens[i] + len > MAX_PATH)
             continue;
         strcpy(path + len, extensions[i]);
-        if (file_exists(path))
+        if (albumart_file_exists(path))
             return true;
     }
     return false;
@@ -98,7 +109,7 @@ static bool try_exts(char *path, int len)
 #define EXT
 #else
 #define EXT "bmp"
-#define try_exts(path, len) file_exists(path)
+#define try_exts(path, len) albumart_file_exists(path)
 #endif
 
 /* Look for the first matching album art bitmap in the following list:
@@ -188,7 +199,7 @@ bool search_albumart_files(const struct mp3entry *id3, const char *size_string,
         if (!found && !*size_string)
         {
             snprintf (path, sizeof(path), "%sfolder.jpg", dir);
-            found = file_exists(path);
+            found = albumart_file_exists(path);
         }
 #endif
 
