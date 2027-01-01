@@ -104,6 +104,14 @@ $(CLASSPATH)/$(PACKAGE_PATH)/%.class: $(ANDROID_DIR)/src/$(PACKAGE_PATH)/%.java 
 	$(call PRINTS,JAVAC $(subst $(ROOTDIR)/,,$<))javac -d $(CLASSPATH) \
 		$(JAVAC_OPTS) -sourcepath $(ANDROID_DIR)/src $<
 
+ifeq ($(MODELNAME),innioasisy2)
+# With parallel javac jobs, Sync can see Store.Observer before its parent
+# Writer.Progress exists. Wait for the nested interfaces and card state.
+Y2_CLASSES := $(CLASSPATH)/$(PACKAGE_PATH)
+$(Y2_CLASSES)/Y2PlaylistStore.class: $(Y2_CLASSES)/Y2PlaylistWriter.class $(Y2_CLASSES)/Y2CardState.class
+$(Y2_CLASSES)/Y2PlaylistSync.class: $(Y2_CLASSES)/Y2PlaylistStore.class
+endif
+
 $(JAR): $(JAVA_SRC) $(R_JAVA)
 	$(call PRINTS,JAVAC $(subst $(ROOTDIR)/,,$?))javac -d $(CLASSPATH) \
 		$(JAVAC_OPTS) -sourcepath $(ANDROID_DIR)/src:$(ANDROID_DIR)/gen $(JAVA_SRC)

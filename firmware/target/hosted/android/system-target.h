@@ -35,6 +35,15 @@ extern JNIEnv* getJavaEnvironment(void);
 #endif /* _SYSTEM_WITH_JNI */
 
 #ifdef INNIOASIS_Y2
+bool y2_card_lost(void);
+bool y2_card_present(void);
+bool y2_catalog_ready(void);
+bool y2_reset_database(void);
+bool y2_card_return_to_root(void);
+bool y2_card_database_clean(void);
+bool y2_card_session_only(void);
+void y2_card_root_reached(void);
+
 /* Shared with Y2BootProgress. INPUT permits attaching the surface, while
  * PRESENT permits a successfully posted player frame to end startup. */
 enum {

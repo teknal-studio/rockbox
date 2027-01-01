@@ -1916,6 +1916,13 @@ entry_skip_formatter:
         }
     }
 
+    if (y2_card_lost())
+    {
+        tagcache_search_finish(&tcs);
+        tree_unlock_cache(c);
+        core_unpin(tagtree_handle);
+        return 0;
+    }
     if (sort)
     {
         if (global_settings.interpret_numbers)

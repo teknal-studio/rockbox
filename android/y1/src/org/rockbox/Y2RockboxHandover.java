@@ -38,7 +38,7 @@ final class Y2RockboxHandover
     private static final int KEYCODE_EXIT = android.view.KeyEvent.KEYCODE_MEDIA_STOP;
     /* go on anyway if Rockbox hasn't exited by then: it exits within half a
      * second or not at all */
-    private static final long EXIT_TIMEOUT_MS = 2000;
+    static final long EXIT_TIMEOUT_MS = 2000;
 
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static Runnable pending;
@@ -76,12 +76,22 @@ final class Y2RockboxHandover
         requestExit();
     }
 
+    /** A stuck startup can be abandoned for a fresh card process.
+     * USB must still wait for claimStart and input before sharing storage. */
+    static void exitForCard(final Runnable afterExit)
+    {
+        exitThen(afterExit);
+        if (pending == afterExit && (waitingForInput || !Y2StartGate.SHARED.processUsed()))
+            main.postDelayed(timeout, EXIT_TIMEOUT_MS);
+    }
+
     static void inputAvailable()
     {
         main.post(new Runnable() {
             public void run() {
                 if (waitingForInput) {
                     waitingForInput = false;
+                    main.removeCallbacks(timeout);
                     requestExit();
                 }
             }
@@ -125,6 +135,20 @@ final class Y2RockboxHandover
         pending = null;
         if (r != null)
             r.run();
+    }
+
+    /** A cancelled pre-start export read is still stuck. No native code
+     * has run, but starting another worker here could race its writes. */
+    static void abandonWorker()
+    {
+        if (!Y2StartGate.SHARED.occupied())
+            Process.killProcess(Process.myPid());
+    }
+
+    static void endCardProcess()
+    {
+        if (!endProcess() && handingOver())
+            Process.killProcess(Process.myPid()); // preparation timed out before claimStart
     }
 
     /** End the process so Android restarts Rockbox fresh; only needed once

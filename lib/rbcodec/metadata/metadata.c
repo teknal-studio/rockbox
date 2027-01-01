@@ -423,6 +423,15 @@ unsigned int probe_file_format(const char *filename)
     return AFMT_UNKNOWN;
 }
 
+static inline bool metadata_cancelled(void)
+{
+#if defined(INNIOASIS_Y2) && !defined(PLUGIN) && !defined(CODEC) && !defined(__PCTOOL__)
+    return y2_card_lost();
+#else
+    return false;
+#endif
+}
+
 /* Get metadata for track - return false if parsing showed problems with the
  * file that would prevent playback. supply a filedescriptor <0 and the file will be opened
  * and closed automatically within the get_metadata call
@@ -445,6 +454,8 @@ bool get_metadata_afmt(struct mp3entry* id3, int fd, const char* trackname, int 
 
     if (fd < 0)
     {
+        if (metadata_cancelled())
+            return false;
         fd = open(trackname, O_RDONLY);
         flags |= METADATA_CLOSE_FD_ON_EXIT;
         if (fd < 0)
@@ -455,6 +466,11 @@ bool get_metadata_afmt(struct mp3entry* id3, int fd, const char* trackname, int 
             goto log_on_exit;
         }
     }
+
+    /* An open can complete after eject. Keep descriptor ownership intact
+     * without starting the parser or rewinding a borrowed descriptor. */
+    if (metadata_cancelled())
+        goto finish;
 
     /* Take our best guess at the codec type based on file extension */
     id3->codectype = audio_fmt; /* use probe_file_format(trackname); */
@@ -498,9 +514,10 @@ bool get_metadata_afmt(struct mp3entry* id3, int fd, const char* trackname, int 
     }
 #endif
 
+finish:
     if ((flags & METADATA_CLOSE_FD_ON_EXIT))
         close(fd);
-    else
+    else if (!metadata_cancelled())
         lseek(fd, 0, SEEK_SET);
 
     if (success && (flags & METADATA_EXCLUDE_ID3_PATH) == 0)
@@ -509,17 +526,24 @@ bool get_metadata_afmt(struct mp3entry* id3, int fd, const char* trackname, int 
     }
     /* have we successfully read the metadata from the file? */
 log_on_exit:
-    if (write_metadata_log)
+    if (write_metadata_log && !metadata_cancelled())
     {
         logfd = open("/metadata.log", O_WRONLY | O_APPEND | O_CREAT, 0666);
         if (logfd >= 0)
         {
-            write(logfd, trackname, strlen(trackname));
-            write(logfd, res_str, strlen(res_str));
+            if (!metadata_cancelled())
+                write(logfd, trackname, strlen(trackname));
+            if (!metadata_cancelled())
+                write(logfd, res_str, strlen(res_str));
             close(logfd);
         }
     }
 
+    if (metadata_cancelled())
+    {
+        wipe_mp3entry(id3);
+        return false;
+    }
     return success;
 }
 

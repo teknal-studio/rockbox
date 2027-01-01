@@ -75,6 +75,7 @@
 #include "disk.h"
 #ifdef INNIOASIS_Y2
 #include "y2_menu_title.h"
+#include "system.h"
 #endif
 
 struct root_items {
@@ -112,6 +113,16 @@ static void rootmenu_track_changed_callback(unsigned short id, void* param)
     struct mp3entry *id3 = ((struct track_event *)param)->id3;
     strmemccpy(current_track_path, id3->path, MAX_PATH);
 }
+#ifdef INNIOASIS_Y2
+static bool y2_database_unavailable(void)
+{
+    if (tagcache_available()) return false;
+    if (!y2_card_lost())
+        splash(HZ, y2_card_present() ? "Database unavailable" : "No SD card inserted");
+    return true;
+}
+#endif
+
 static int browser(void* param)
 {
     int ret_val;
@@ -177,6 +188,9 @@ static int browser(void* param)
         break;
 #ifdef HAVE_TAGCACHE
         case GO_TO_DBBROWSER:
+#ifdef INNIOASIS_Y2
+            if (y2_database_unavailable()) return GO_TO_ROOT;
+#endif
             if (!tagcache_is_usable())
             {
                 bool reinit_attempted = false;
@@ -189,10 +203,20 @@ static int browser(void* param)
                     /* Allow user to exit */
                     if (action_userabort(HZ/2))
                         break;
+#ifdef INNIOASIS_Y2
+                    if (y2_card_lost()) return GO_TO_ROOT;
+#endif
 
                     /* Maybe just needs to reboot due to delayed commit */
                     if (stat->commit_delayed)
                     {
+#ifdef INNIOASIS_Y2
+                        if (y2_card_session_only())
+                        {
+                            splash(HZ, "Database unavailable");
+                            return GO_TO_ROOT;
+                        }
+#endif
                         #ifdef INNIOASIS_Y1
                                 splash(HZ, "Restarting Rockbox to apply...");
                                 list_stop_handler();
@@ -280,6 +304,9 @@ static int browser(void* param)
                     }
                 }
             }
+#ifdef INNIOASIS_Y2
+            if (y2_card_lost()) return GO_TO_ROOT;
+#endif
             if (!tagcache_is_usable())
                 return GO_TO_PREVIOUS;
             if (!tagtree_ready())
@@ -325,6 +352,15 @@ static int browser(void* param)
         break;
 #ifdef HAVE_TAGCACHE
         case GO_TO_DBBROWSER:
+#ifdef INNIOASIS_Y2
+            if (y2_card_lost())
+            {
+                last_db_dirlevel = last_db_selection = 0;
+                tc->dirlevel = last_ft_dirlevel;
+                tc->currtable = tc->currextra = tc->selected_item = 0;
+                return GO_TO_ROOT;
+            }
+#endif
             last_db_dirlevel = tc->dirlevel;
             last_db_selection = tc->selected_item;
             tc->dirlevel = last_ft_dirlevel;
@@ -909,6 +945,22 @@ static void ignore_back_button_stub(bool ignore)
 #endif
 }
 
+#ifdef INNIOASIS_Y2
+static int y2_initial_screen(int screen)
+{
+    if (y2_card_lost() || y2_card_return_to_root()
+        || (!y2_card_present() && screen == GO_TO_DBBROWSER))
+        return GO_TO_ROOT;
+
+    /* A confirmed reset already cleared invalid resume indices in main.
+       While the mount is pending the old queue is still on disk. */
+    if (screen == GO_TO_WPS && !y2_card_present() && !y2_reset_database()
+        && !playlist_y2_internal_queue())
+        return GO_TO_ROOT;
+    return screen;
+}
+#endif
+
 static int root_menu_setup_screens(void)
 {
     int new_screen = next_screen;
@@ -990,6 +1042,9 @@ static int root_menu_setup_screens(void)
 #endif
     }
 #endif /*(HAVE_HEADPHONE_DETECTION) || (HAVE_LINEOUT_DETECTION)*/
+#ifdef INNIOASIS_Y2
+    new_screen = y2_initial_screen(new_screen);
+#endif
     return new_screen;
 }
 
@@ -1017,6 +1072,15 @@ void root_menu(void)
                 if (last_screen != GO_TO_ROOT)
                     selected = get_selection(last_screen);
                 global_status.last_screen = GO_TO_ROOT; /* We've returned to ROOT */
+#ifdef INNIOASIS_Y2
+                if (y2_card_return_to_root())
+                {
+                    previous_browser = global_status.last_browser = GO_TO_ROOT;
+                    global_status.resume_index = -1;
+                    if (y2_save_card_status())
+                        y2_card_root_reached();
+                }
+#endif
                 /* When we are in the main menu we want the hardware BACK
                  * button to be handled by HOST instead of rockbox */
                 ignore_back_button_stub(true);

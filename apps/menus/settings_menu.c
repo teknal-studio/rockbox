@@ -34,6 +34,7 @@
 #include "exported_menus.h"
 #include "tree.h"
 #include "tagtree.h"
+#include "system.h"
 #include "usb.h"
 #include "splash.h"
 #include "yesno.h"
@@ -124,10 +125,25 @@ int mask = global_settings.bt_selective_softlock_actions_mask;
 /*    TAGCACHE MENU                */
 #ifdef HAVE_TAGCACHE
 
+#ifdef INNIOASIS_Y2
+static bool y2_can_scan(void)
+{
+    if (tagcache_available()) return true;
+    splash(HZ, y2_card_present() ? "Database unavailable" : "No SD card inserted");
+    return false;
+}
+#endif
+
 static void tagcache_rebuild_with_splash(void)
 {
+#ifdef INNIOASIS_Y2
+    if (!y2_can_scan()) return;
+#endif
     tagcache_rebuild();
     splash(HZ*2, ID2P(LANG_TAGCACHE_FORCE_UPDATE_SPLASH));
+#ifdef INNIOASIS_Y2
+    if (!tagcache_available() || y2_card_session_only()) return;
+#endif
 #ifdef INNIOASIS_Y1
     splash(HZ, "Restarting Rockbox to apply...");
     list_stop_handler();
@@ -139,8 +155,14 @@ static void tagcache_rebuild_with_splash(void)
 
 static void tagcache_update_with_splash(void)
 {
+#ifdef INNIOASIS_Y2
+    if (!y2_can_scan()) return;
+#endif
     tagcache_update();
     splash(HZ*2, ID2P(LANG_TAGCACHE_FORCE_UPDATE_SPLASH));
+#ifdef INNIOASIS_Y2
+    if (!tagcache_available() || y2_card_session_only()) return;
+#endif
 #ifdef INNIOASIS_Y1
     splash(HZ, "Restarting Rockbox to apply...");
     list_stop_handler();

@@ -24,6 +24,7 @@
  */
 #include <string.h>
 #include "playlist.h"
+#include "system.h"
 #include "audio.h"
 #include "screens.h"
 #include "settings.h"
@@ -604,7 +605,7 @@ static void close_playlist_viewer(void)
         if (viewer.initial_selection)
             *(viewer.initial_selection) = viewer.selected_track;
 
-        if(playlist_modified(viewer.playlist))
+        if (!y2_card_lost() && playlist_modified(viewer.playlist))
         {
             if (viewer.num_tracks && yesno_pop(ID2P(LANG_SAVE_CHANGES)))
                 save_playlist_screen(viewer.playlist);
@@ -1018,6 +1019,14 @@ enum playlist_viewer_result playlist_viewer_ex(const char* filename,
 
         /* Timeout so we can determine if play status has changed */
         bool res = list_do_action(CONTEXT_TREE|ALLOW_SOFTLOCK, HZ/2, &playlist_lists, &button);
+#ifdef INNIOASIS_Y2
+        if (y2_card_lost())
+        {
+            if (IS_SYSEVENT(button)) default_event_handler(button);
+            ret = PLAYLIST_VIEWER_CANCEL;
+            goto exit;
+        }
+#endif
         /* during moving, another redraw is going to be needed,
          * since viewer.selected_track is updated too late (after the first draw)
          * drawing the moving item needs it */

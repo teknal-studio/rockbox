@@ -118,6 +118,9 @@ struct playlist_insert_context {
 void playlist_init(void) INIT_ATTR;
 void playlist_shutdown(void);
 int playlist_create(const char *dir, const char *file);
+#ifdef INNIOASIS_Y2
+bool playlist_y2_internal_queue(void);
+#endif
 int playlist_resume(void);
 int playlist_shuffle(int random_seed, int start_index);
 unsigned int playlist_get_filename_crc32(struct playlist_info *playlist,

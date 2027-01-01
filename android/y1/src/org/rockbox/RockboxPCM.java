@@ -46,6 +46,7 @@ public class RockboxPCM extends AudioTrack
     private AudioManager audiomanager;
     private RockboxService rbservice;
     private byte[] raw_data;
+    private volatile boolean primeOutput;
 
     private int refillmark;
     private int maxstreamvolume;
@@ -105,6 +106,7 @@ public class RockboxPCM extends AudioTrack
                 volumePort = new Y2VolumePort(rbservice, audiomanager, this);
                 volume = volumePort.start();
                 active = volume;
+                registerOutput();
                 for (int delta : pendingKeys) volume.key(delta);
                 pendingKeys.clear();
             }
@@ -123,7 +125,7 @@ public class RockboxPCM extends AudioTrack
     private class Streamer extends Thread
     {
         byte[] buffer;
-        private boolean quit = false;
+        private volatile boolean quit = false;
 
         Streamer(int bufsize)
         {
@@ -138,7 +140,7 @@ public class RockboxPCM extends AudioTrack
              * setThreadPriority(), and not via thread.setPriority(). This is
              * also how the android's HandlerThread class implements it */
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
-            while (!quit)
+            while (!quit && !cardLost)
             {
                 switch(getPlayState())
                 {
@@ -150,13 +152,18 @@ public class RockboxPCM extends AudioTrack
                             if (id != 0 && wiredPlaybackResumed())
                                 volume.releaseWiredPause(id);
                         }
-                        nativeWrite(buffer, buffer.length);
+                        if (primeOutput) {
+                            primeOutput = false;
+                            writeAudio(raw_data, 0, raw_data.length);
+                        }
+                        if (!cardLost) nativeWrite(buffer, buffer.length);
                         break;
                     case PLAYSTATE_PAUSED:
                     case PLAYSTATE_STOPPED:
                     {
                         synchronized (this)
                         {
+                            if (quit || cardLost) return;
                             try
                             {
                                 wait();
@@ -199,15 +206,58 @@ public class RockboxPCM extends AudioTrack
     native int requestWiredPause();
     private native boolean wiredPlaybackResumed();
 
+    private static volatile boolean cardLost;
+    private static volatile RockboxPCM output;
+
+    // The next card starts in a new process. Publish first so loss racing
+    // construction is seen either here or by the receiver.
+    private void registerOutput() {
+        output = this;
+        if (cardLost) discardCardAudio();
+    }
+
+    static void onCardLost() {
+        cardLost = true;
+        RockboxPCM pcm = output;
+        if (pcm != null) pcm.discardCardAudio();
+    }
+
+    private void discardCardAudio() {
+        synchronized (volume.outputLock) {
+            if (output != this) return;
+            volume.retireCard();
+            try {
+                super.pause();
+                super.flush();
+            } catch (IllegalStateException unavailable) {
+                // Keep the mute even if the track cannot be flushed.
+            }
+        }
+    }
+
+    // Called without the native PCM lock. A blocking write may have
+    // accepted more frames after the receiver's first flush.
+    private int writeAudio(byte[] data, int offset, int size) {
+        if (cardLost) return -1;
+        int result = write(data, offset, size);
+        if (cardLost) {
+            discardCardAudio();
+            return -1;
+        }
+        return result;
+    }
+
     // Called on the streamer between writes, after the mixer has discarded
     // its old frames. Flush AudioTrack while still muted. Use the base class
     // directly so this cannot trigger a Rockbox play command or route refresh.
     private void startNonTrack(int id) {
         synchronized (volume) {
-            if (id == 0 || id != volume.wiredPauseId()) return;
-            super.pause();
-            super.flush();
-            super.play();
+            synchronized (volume.outputLock) {
+                if (cardLost || id == 0 || id != volume.wiredPauseId()) return;
+                super.pause();
+                super.flush();
+                super.play();
+            }
             volume.releaseWiredPause(id);
         }
     }
@@ -269,6 +319,7 @@ public class RockboxPCM extends AudioTrack
 
     private void play_pause(boolean pause) 
     {
+        if (cardLost) return;
         RockboxService service = RockboxService.getInstance();
         if (pause)
         {
@@ -286,8 +337,10 @@ public class RockboxPCM extends AudioTrack
             service.startForeground();
             if (getPlayState() == AudioTrack.PLAYSTATE_STOPPED)
             {
-                /* need to fill with silence before starting playback */ 
-                write(raw_data, 0, raw_data.length);
+                // Prime with silence. On Y2 only the streamer may block on
+                // a write since this callback runs under the PCM lock.
+                if (volume != null) primeOutput = true;
+                else write(raw_data, 0, raw_data.length);
             }
             play();
         }
@@ -296,8 +349,13 @@ public class RockboxPCM extends AudioTrack
     @Override
     public void play() throws IllegalStateException
     {
-        if (volume != null) volume.observed();
-        super.play();
+        if (volume != null) {
+            volume.observed();
+            synchronized (volume.outputLock) {
+                if (cardLost) return;
+                super.play();
+            }
+        } else super.play();
         /* when stopped or paused the streamer is in a wait() state. need
          * it to wake it up */
         streamer.kick();
@@ -335,6 +393,9 @@ public class RockboxPCM extends AudioTrack
         if (volumePort != null) {
             synchronized (RockboxPCM.class) {
                 if (active == volume) active = null;
+                synchronized (volume.outputLock) {
+                    if (output == this) output = null;
+                }
                 volumePort.close();
                 volumePort = null;
             }

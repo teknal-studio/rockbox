@@ -1111,7 +1111,7 @@ static bool set_catalogdir(void)
 MENUITEM_FUNCTION(set_catalogdir_item, 0, ID2P(LANG_PLAYLIST_DIR),
                   set_catalogdir, clipboard_callback, Icon_Playlist);
 
-#ifdef HAVE_TAGCACHE
+#if defined(HAVE_TAGCACHE) && !defined(INNIOASIS_Y2)
 static bool set_databasedir(void)
 {
     struct tagcache_stat *tc_stat = tagcache_get_stat();
@@ -1139,7 +1139,7 @@ MENUITEM_FUNCTION(set_databasedir_item, 0, ID2P(LANG_DATABASE_DIR),
 MAKE_ONPLAYMENU(set_as_dir_menu, ID2P(LANG_SET_AS),
                 clipboard_callback, Icon_NOICON,
                 &set_catalogdir_item,
-#ifdef HAVE_TAGCACHE
+#if defined(HAVE_TAGCACHE) && !defined(INNIOASIS_Y2)
                 &set_databasedir_item,
 #endif
 #ifdef HAVE_RECORDING
@@ -1208,7 +1208,7 @@ static int clipboard_callback(int action,
                     if (this_item == &delete_dir_item ||
                         this_item == &set_startdir_item ||
                         this_item == &set_catalogdir_item ||
-#ifdef HAVE_TAGCACHE
+#if defined(HAVE_TAGCACHE) && !defined(INNIOASIS_Y2)
                         this_item == &set_databasedir_item ||
 #endif
 #ifdef HAVE_RECORDING

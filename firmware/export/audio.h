@@ -53,6 +53,7 @@ void audio_hard_stop(void);
 void audio_pause(void);
 void audio_resume(void);
 #ifdef INNIOASIS_Y2
+void audio_y2_request_card_stop(void);
 int audio_y2_request_wired_pause(void);
 int audio_y2_wired_pause_id(void);
 bool audio_y2_wired_playback_resumed(void);

@@ -120,7 +120,7 @@ public class Y2PlaylistSyncActivity extends Activity
     {
         if (failed) {
             title.setText("PLAYLISTS NOT UPDATED");
-            subtitle.setText("Keeping the ones you had.");
+            subtitle.setText("Playlists unavailable.");
             count.setText("");
             return;
         }

@@ -26,6 +26,10 @@
 #include "cpu.h"
 #include "gcc_extensions.h" /* for LIKELY/UNLIKELY */
 
+#ifndef INNIOASIS_Y2
+#define y2_card_lost() false
+#endif
+
 extern void system_reboot (void);
 /* Called from any UIE handler and panicf - wait for a key and return
  * to reboot system. */

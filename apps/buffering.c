@@ -629,6 +629,9 @@ static bool buffer_handle(int handle_id, size_t to_buffer)
 
     logf("  type: %d", (int)h->type);
 
+    if (y2_card_lost())
+        goto cancelled;
+
     if (h->end >= h->filesize) {
         /* nothing left to buffer */
         return true;
@@ -638,6 +641,8 @@ static bool buffer_handle(int handle_id, size_t to_buffer)
         if (h->path[0] != '\0')
             h->fd = open(h->path, O_RDONLY);
 
+        if (y2_card_lost())
+            goto cancelled;
         if (h->fd < 0) {
             /* could not open the file, truncate it where it is */
             h->filesize = h->end;
@@ -648,12 +653,16 @@ static bool buffer_handle(int handle_id, size_t to_buffer)
             lseek(h->fd, h->start, SEEK_SET);
     }
 
+    if (y2_card_lost())
+        goto cancelled;
     trigger_cpu_boost();
 
     if (h->type == TYPE_ID3) {
         get_metadata_ex(ringbuf_ptr(h->data),
                         h->fd, h->path, METADATA_CLOSE_FD_ON_EXIT);
         h->fd = -1; /* with above, behavior same as close_fd */
+        if (y2_card_lost())
+            return false;
         h->widx = ringbuf_add(h->data, h->filesize);
         h->end  = h->filesize;
         send_event(BUFFER_EVENT_FINISHED, &handle_id);
@@ -688,7 +697,11 @@ static bool buffer_handle(int handle_id, size_t to_buffer)
             return false; /* no space for read */
 
         /* rc is the actual amount read */
+        if (y2_card_lost())
+            goto cancelled;
         ssize_t rc = read(h->fd, ringbuf_ptr(widx), copy_n);
+        if (y2_card_lost())
+            goto cancelled;
 
         if (rc <= 0) {
             /* Some kind of filesystem error, maybe recoverable if not codec */
@@ -720,6 +733,8 @@ static bool buffer_handle(int handle_id, size_t to_buffer)
         }
     }
 
+    if (y2_card_lost())
+        goto cancelled;
     if (h->end >= h->filesize) {
         /* finished buffering the file */
         close_fd(&h->fd);
@@ -727,6 +742,12 @@ static bool buffer_handle(int handle_id, size_t to_buffer)
     }
 
     return !stop;
+
+cancelled:
+    /* The audio thread still owns the handle. Leave it linked until
+       track_list_clear closes it, without sending an EOF event. */
+    close_fd(&h->fd);
+    return false;
 }
 
 /* Close the specified handle id and free its allocation. */
@@ -910,6 +931,8 @@ management functions for all the actual handle management work.
 int bufopen(const char *file, off_t offset, enum data_type type,
             void *user_data)
 {
+    if (y2_card_lost())
+        return ERR_FILE_ERROR;
     int handle_id = ERR_BUFFER_FULL;
     size_t data;
     struct memory_handle *h;
@@ -956,6 +979,10 @@ int bufopen(const char *file, off_t offset, enum data_type type,
     int fd = open(file, O_RDONLY);
     if (fd < 0)
         return ERR_FILE_ERROR;
+    if (y2_card_lost()) {
+        close(fd);
+        return ERR_FILE_ERROR;
+    }
 
     size_t size = 0;
 #ifdef HAVE_ALBUMART
@@ -1000,6 +1027,11 @@ int bufopen(const char *file, off_t offset, enum data_type type,
 
     mutex_lock(&llist_mutex);
 
+    if (y2_card_lost()) {
+        mutex_unlock(&llist_mutex);
+        close(fd);
+        return ERR_FILE_ERROR;
+    }
     h = add_handle(hflags, padded_size, file, &data);
     if (!h) {
         DEBUGF("%s(): failed to add handle\n", __func__);
@@ -1041,7 +1073,7 @@ int bufopen(const char *file, off_t offset, enum data_type type,
     if (type == TYPE_BITMAP) {
         /* Bitmap file: we load the data instead of the file */
         int rc = load_image(fd, file, user_data, data, padded_size);
-        if (rc <= 0) {
+        if (y2_card_lost() || rc <= 0) {
             handle_id = ERR_FILE_ERROR;
         } else {
             data = ringbuf_add(data, rc);
@@ -1215,7 +1247,7 @@ static void rebuffer_handle(int handle_id, off_t newpos)
     h->ridx = h->widx = h->data = new_index;
     h->start = h->pos = h->end = newpos;
 
-    if (h->fd >= 0)
+    if (!y2_card_lost() && h->fd >= 0)
         lseek(h->fd, newpos, SEEK_SET);
 
     off_t filerem = h->filesize - newpos;
@@ -1316,6 +1348,11 @@ static struct memory_handle *prep_bufdata(int handle_id, size_t *size,
     if (!h)
         return NULL;
 
+    /* track_list_clear needs the in-memory list (TYPE_RAW_ATOMIC) to
+       locate and close each file handle, including unfinished loads. */
+    if (y2_card_lost() && h->type != TYPE_RAW_ATOMIC)
+        return NULL;
+
     if (h->pos >= h->filesize) {
         /* File is finished reading */
         *size = 0;
@@ -1359,7 +1396,7 @@ static struct memory_handle *prep_bufdata(int handle_id, size_t *size,
             if (!h)
                 return NULL;
 
-            if (h->signaled != 0)
+            if (y2_card_lost() || h->signaled != 0)
                 return NULL; /* Wait must be abandoned */
 
             end = h->end;
@@ -1595,6 +1632,14 @@ static void NORETURN_ATTR buffering_thread(void)
             queue_wait(&buffering_queue, &ev);
         }
 
+        /* Keep servicing close requests and unblock synchronous waiters.
+           Never retry cancelled prefetch, including a stale rebuffer. */
+        if (y2_card_lost() && ev.id != Q_CLOSE_HANDLE) {
+            filling = false;
+            queue_reply(&buffering_queue, ERR_FILE_ERROR);
+            continue;
+        }
+
         switch (ev.id)
         {
             case Q_START_FILL:
@@ -1644,7 +1689,7 @@ static void NORETURN_ATTR buffering_thread(void)
                 break;
         }
 
-        if (num_handles == 0 || !queue_empty(&buffering_queue))
+        if (y2_card_lost() || num_handles == 0 || !queue_empty(&buffering_queue))
             continue;
 
         update_data_counters(NULL);

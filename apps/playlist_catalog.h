@@ -20,6 +20,10 @@
 #ifndef _PLAYLIST_CATALOG_H_
 #define _PLAYLIST_CATALOG_H_
 
+#ifdef INNIOASIS_Y2
+bool y2_catalog_hidden(const char *path);
+#endif
+
 /* Gets the configured playlist catalog dir */
 void catalog_get_directory(char* dirbuf, size_t dirbuf_sz);
 
