@@ -863,8 +863,11 @@ enum plugin_status plugin_start(const void* parameter)
     memset(&current_tcmh, 0, sizeof(struct master_header));
     filenametag_fd = -1;
 
+    /* Match tagcache_init: Y2 commits only to the internal index. */
+#ifndef INNIOASIS_Y2
     strlcpy(tc_stat.db_path, rb->global_settings->tagcache_db_path, sizeof(tc_stat.db_path));
     if (!rb->dir_exists(tc_stat.db_path)) /* on fail use default DB path */
+#endif
         strlcpy(tc_stat.db_path, ROCKBOX_DIR, sizeof(tc_stat.db_path));
     tc_stat.initialized = true;
     tc_stat.commit_step = -1;

@@ -5598,16 +5598,20 @@ void tagcache_init(void)
     write_lock = read_lock = 0;
 
 #ifndef __PCTOOL__
-    strmemccpy(tc_stat.db_path, global_settings.tagcache_db_path,
-               sizeof(tc_stat.db_path));
     mutex_init(&command_queue_mutex);
 #ifdef Y2_CARD_DATABASE
+    /* The Y2 owns only the internal index. Ignore legacy directory settings
+       before cleanup, recovery or a new scan can touch a user folder. */
+    strmemccpy(tc_stat.db_path, ROCKBOX_DIR, sizeof(tc_stat.db_path));
     card_db_enabled = y2_prepare_database();
     if (!card_db_enabled)
     {
         tc_stat.readyvalid = tc_stat.initialized = true;
         return;
     }
+#else
+    strmemccpy(tc_stat.db_path, global_settings.tagcache_db_path,
+               sizeof(tc_stat.db_path));
 #endif
     queue_init(&tagcache_queue, true);
     create_thread(tagcache_thread, tagcache_stack,
